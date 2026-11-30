@@ -275,7 +275,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 86326148067c8cb4f86f2c3ed2897f88, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::IVUnity.ECS.ECSWorldBootstrap
-  gameDir: C:\Program Files (x86)\Steam\steamapps\common\Grand Theft Auto IV\GTAIV
 --- !u!1 &705507993
 GameObject:
   m_ObjectHideFlags: 0

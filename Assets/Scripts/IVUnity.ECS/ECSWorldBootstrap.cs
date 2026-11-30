@@ -24,10 +24,6 @@ namespace IVUnity.ECS
     /// </summary>
     public class ECSWorldBootstrap : MonoBehaviour
     {
-        [Header("Game install")]
-        [Tooltip("Default source folder for the Editor import tool. The player uses only the imported map pack.")]
-        public string gameDir;
-
         [Header("Resolver")]
 
         public ModelCatalog Catalog     { get; private set; }

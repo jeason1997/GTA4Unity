@@ -17,14 +17,18 @@ public static class Gta4MapImporter
         ".wdr", ".wdd", ".wft", ".wtd", ".wpl", ".wbn", ".wbd"
     };
 
+    private const string SourcePreference = "GTA4Unity.MapImport.LastSource";
+
     internal static bool IsImporting { get; private set; }
 
     [MenuItem("Tools/GTA IV/Import Map Resources")]
     private static async void ChooseSource()
     {
-        var sceneSource = UnityEngine.Object.FindFirstObjectByType<ECSWorldBootstrap>()?.gameDir;
-        string source = EditorUtility.OpenFolderPanel("Select the folder containing GTAIV.exe", sceneSource ?? "", "");
+        string previous = EditorPrefs.GetString(SourcePreference);
+        string source = EditorUtility.OpenFolderPanel("Select the folder containing GTAIV.exe",
+            Directory.Exists(previous) ? previous : "", "");
         if (string.IsNullOrEmpty(source)) return;
+        EditorPrefs.SetString(SourcePreference, source);
         await RunImport(source, false);
     }
 
