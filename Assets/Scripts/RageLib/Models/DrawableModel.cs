@@ -217,21 +217,28 @@ public class RageUnityTexture
     {
         if (cached != null) return cached;
 
-        var texture = new Texture2D(width, height, format, mipChain);
+        bool decodeBlocks = textureFile != null &&
+                            (format == TextureFormat.DXT1 || format == TextureFormat.DXT5) &&
+                            !SystemInfo.SupportsTextureFormat(format);
+        var texture = new Texture2D(width, height, decodeBlocks ? TextureFormat.RGBA32 : format, mipChain);
         texture.name = name;
 
         if (textureFile != null)
         {
-            var native = textureFile.GetTextureDataNative(level, Allocator.TempJob);
-
-            if (rageTextureType == TextureType.DXT3)
-                TextureDecoder.ConvertDXT3ToDXT5(native);
-
-            texture.LoadRawTextureData(native);
-            native.Dispose();
+            using var native = textureFile.GetTextureDataNative(level, Allocator.TempJob);
+            if (decodeBlocks)
+            {
+                texture.SetPixels32(TextureDecoder.DecodeBlocks(native, width, height, rageTextureType));
+            }
+            else
+            {
+                if (rageTextureType == TextureType.DXT3)
+                    TextureDecoder.ConvertDXT3ToDXT5(native);
+                texture.LoadRawTextureData(native);
+            }
         }
 
-        texture.Apply(false, true);
+        texture.Apply(decodeBlocks && mipChain, true);
         cached = texture;
         return texture;
     }

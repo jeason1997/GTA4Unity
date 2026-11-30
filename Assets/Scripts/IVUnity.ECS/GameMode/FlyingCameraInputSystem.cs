@@ -10,6 +10,9 @@ namespace IVUnity.ECS.GameMode
     {
         private bool captured;
         private EntityQuery flyingQuery;
+        private int moveFinger = -1;
+        private int lookFinger = -1;
+        private Vector2 moveOrigin;
 
         protected override void OnCreate()
         {
@@ -23,6 +26,12 @@ namespace IVUnity.ECS.GameMode
 
         protected override void OnUpdate()
         {
+            if (Application.isMobilePlatform)
+            {
+                UpdateTouch();
+                return;
+            }
+
             if (Input.GetKeyDown(KeyCode.Escape))
             {
                 captured = !captured;
@@ -76,6 +85,51 @@ namespace IVUnity.ECS.GameMode
                 VerticalInput = vert,
                 SpeedMultiplier = speedMul,
             });
+        }
+        private void UpdateTouch()
+        {
+            if (flyingQuery.IsEmpty) return;
+
+            float screenHeight = Mathf.Max(1, Screen.height);
+            var input = new FlyingCameraInput { SpeedMultiplier = 1f };
+            for (int i = 0; i < Input.touchCount; i++)
+            {
+                Touch touch = Input.GetTouch(i);
+                if (touch.phase == TouchPhase.Began)
+                {
+                    if (touch.position.x < Screen.width * 0.5f && moveFinger == -1)
+                    {
+                        moveFinger = touch.fingerId;
+                        moveOrigin = touch.position;
+                    }
+                    else if (touch.position.x >= Screen.width * 0.5f && lookFinger == -1)
+                    {
+                        lookFinger = touch.fingerId;
+                    }
+                }
+
+                bool released = touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled;
+                if (touch.fingerId == moveFinger)
+                {
+                    if (released) moveFinger = -1;
+                    else
+                    {
+                        Vector2 move = Vector2.ClampMagnitude((touch.position - moveOrigin) / (screenHeight * 0.12f), 1f);
+                        input.MoveDelta = new float2(move.x, move.y);
+                    }
+                }
+                else if (touch.fingerId == lookFinger)
+                {
+                    if (released) lookFinger = -1;
+                    else if (touch.phase == TouchPhase.Moved)
+                    {
+                        Vector2 look = touch.deltaPosition * (180f / screenHeight);
+                        input.LookDelta = new float2(look.x, look.y);
+                    }
+                }
+            }
+
+            EntityManager.SetComponentData(flyingQuery.GetSingletonEntity(), input);
         }
     }
 }

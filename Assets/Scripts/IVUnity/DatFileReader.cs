@@ -55,7 +55,7 @@ public class DatFileReader
 
     public string ResolveToFilesystem(string arg)
     {
-        return $"{gameDir}/{arg}";
+        return $"{gameDir}/{arg.ToLowerInvariant()}";
     }
 
     public string ResolveWplName(string iplArg)
@@ -68,6 +68,6 @@ public class DatFileReader
     {
         string dir = Path.GetDirectoryName(iplArg)?.Replace("\\", "/") ?? "";
         string wplName = ResolveWplName(iplArg);
-        return $"{gameDir}/{dir}/{wplName}";
+        return $"{gameDir}/{dir.ToLowerInvariant()}/{wplName.ToLowerInvariant()}";
     }
 }

@@ -12,14 +12,16 @@ namespace IVUnity.ECS
         private const float TimeoutSeconds = 30f;
 
         private bool fired;
+        private bool waitForCollision;
         private bool switchedToGeometry;
         private float startTime;
         private EntityQuery streamingQuery;
         private EntityQuery collisionReadyQuery;
 
-        public void Arm()
+        public void Arm(bool waitForCollision = true)
         {
             startTime = UnityEngine.Time.realtimeSinceStartup;
+            this.waitForCollision = waitForCollision;
             fired = false;
             switchedToGeometry = false;
             Enabled = true;
@@ -46,18 +48,19 @@ namespace IVUnity.ECS
             bool geometryReady = loaded > 0 && pending == 0;
             bool timeoutElapsed = UnityEngine.Time.realtimeSinceStartup - startTime > TimeoutSeconds;
 
-            if (collisionReady && !switchedToGeometry)
+            bool prerequisitesReady = !waitForCollision || collisionReady;
+            if (prerequisitesReady && !switchedToGeometry)
             {
                 switchedToGeometry = true;
                 LoadingState.SetTarget(0);
                 LoadingState.Advance("world geometry...", 0);
             }
 
-            if ((collisionReady && geometryReady) || timeoutElapsed)
+            if ((prerequisitesReady && geometryReady) || timeoutElapsed)
             {
                 Debug.Log(timeoutElapsed
                     ? $"[Gate] Timeout - releasing UI with {loaded} loaded, {pending} pending, collision={collisionReady}"
-                    : $"[Gate] Released UI at {loaded} loaded, 0 pending, collision ready");
+                    : $"[Gate] Released UI at {loaded} loaded, 0 pending, collision={collisionReady}, waitedForCollision={waitForCollision}");
 
                 LoadingScreen.Finish();
                 GameCore.SetReady();

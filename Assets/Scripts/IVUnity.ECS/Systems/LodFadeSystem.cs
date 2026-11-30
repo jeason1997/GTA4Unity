@@ -109,7 +109,6 @@ namespace IVUnity.ECS
                 LodLevelHandle = GetComponentTypeHandle<LodLevel>(true),
                 ChildLodDistHandle = GetComponentTypeHandle<ChildLodDist>(true),
                 LodChildCountHandle = GetComponentTypeHandle<LodChildCount>(true),
-                BaseLayerHandle = GetComponentTypeHandle<BaseLayerTag>(true),
                 RenderingChildCount = renderingChildCount,
                 FadingMap = fadingMap.AsParallelWriter(),
             }.Schedule(loadedRootQuery, dep);
@@ -182,7 +181,6 @@ namespace IVUnity.ECS
             [ReadOnly] public ComponentTypeHandle<LodLevel> LodLevelHandle;
             [ReadOnly] public ComponentTypeHandle<ChildLodDist> ChildLodDistHandle;
             [ReadOnly] public ComponentTypeHandle<LodChildCount> LodChildCountHandle;
-            [ReadOnly] public ComponentTypeHandle<BaseLayerTag> BaseLayerHandle;
 
             [ReadOnly] public NativeParallelHashMap<Entity, int> RenderingChildCount;
             public NativeParallelHashMap<Entity, float>.ParallelWriter FadingMap;
@@ -206,8 +204,6 @@ namespace IVUnity.ECS
                 bool hasChildCount = chunk.Has(ref LodChildCountHandle);
                 var childCounts = hasChildCount ? chunk.GetNativeArray(ref LodChildCountHandle) : default;
 
-                bool hasBaseLayer = chunk.Has(ref BaseLayerHandle);
-
                 for (int i = 0; i < chunk.Count; i++)
                 {
                     float ddx = transforms[i].Position.x - CamX;
@@ -223,9 +219,7 @@ namespace IVUnity.ECS
                     bool needsDistanceFade = safeRange <= 0f || distSq >= safeRange * safeRange;
 
                     LodType lodType = hasLodLevel ? lodLevels[i].Value : LodType.OrphanHD;
-                    bool isParentType = lodType == LodType.LOD || lodType == LodType.SLOD;
-                    bool isBaseOrphanLod = lodType == LodType.OrphanHD && hasBaseLayer;
-                    bool needsChildFade = isParentType || isBaseOrphanLod;
+                    bool needsChildFade = lodType == LodType.LOD || lodType == LodType.SLOD;
 
                     // Skip sqrt and fade math for the vast majority of entities
                     if (!needsDistanceFade && !needsChildFade)
@@ -249,8 +243,6 @@ namespace IVUnity.ECS
 
                         if (totalChildren > 0 && attached >= totalChildren && hasChildLodDist)
                             childLodDist = childLodDists[i].Value * LodScale;
-                        else if (totalChildren == 0 && hasBaseLayer)
-                            childLodDist = 50f * LodScale;
                         else
                             childLodDist = -1f;
 

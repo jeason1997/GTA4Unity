@@ -33,6 +33,7 @@ GraphicsSettings:
   - {fileID: 15106, guid: 0000000000000000f000000000000000, type: 0}
   - {fileID: 10753, guid: 0000000000000000f000000000000000, type: 0}
   - {fileID: 10770, guid: 0000000000000000f000000000000000, type: 0}
+  - {fileID: 4800000, guid: de70c37beef471f4eb6b3dbca2114314, type: 3}
   - {fileID: 4800000, guid: f6a6beaad09694340bcb7be1e9c71504, type: 3}
   - {fileID: 4800000, guid: 8c81f504833ce9b41af9c6e211202d22, type: 3}
   - {fileID: 4800000, guid: 257b63d933f89434e8d75f4248bc01f9, type: 3}
@@ -41,6 +42,7 @@ GraphicsSettings:
   - {fileID: 4800000, guid: ed70869ba65aff94cbe232e2b98f9888, type: 3}
   - {fileID: 4800000, guid: 73b55501dd02e4e4baae5ad9a53f86b4, type: 3}
   - {fileID: 4800000, guid: 44be5c9b92772a546aeb629ec028d4bf, type: 3}
+  - {fileID: 4800000, guid: f2847c6d0cec2c94a953287dc587d68d, type: 3}
   - {fileID: 4800000, guid: c99ede012df66e64a9a2711841f4036b, type: 3}
   - {fileID: 4800000, guid: 9ada9eb82b0333946a26e7f2b27af3fb, type: 3}
   - {fileID: 4800000, guid: 7c8772de142e475478e09549f21f4fb6, type: 3}

@@ -1,5 +1,4 @@
 using System.Threading.Tasks;
-using RageLib.Common;
 using RageLib.FileSystem;
 using Unity.Entities;
 using UnityEngine;
@@ -26,7 +25,7 @@ namespace IVUnity.ECS
     public class ECSWorldBootstrap : MonoBehaviour
     {
         [Header("Game install")]
-        [Tooltip("Path to the GTA IV install directory (same value Loader.cs uses on the legacy scene).")]
+        [Tooltip("Default source folder for the Editor import tool. The player uses only the imported map pack.")]
         public string gameDir;
 
         [Header("Resolver")]
@@ -46,36 +45,25 @@ namespace IVUnity.ECS
             }
             catch (System.Exception e)
             {
+                LoadingScreen.AdvanceProgress(e.Message, 0);
                 Debug.LogError($"[ECSWorldBootstrap] Bootstrap failed: {e}");
             }
         }
 
         private async Task BootstrapAsync()
         {
-            if (string.IsNullOrEmpty(gameDir))
-            {
-                Debug.LogError("[ECSWorldBootstrap] gameDir is empty - set it in the Inspector");
-                return;
-            }
-
+            string resourceRoot = await MapResourcePack.OpenAsync();
             fs = new RealFileSystem();
-            var keyUtil = new KeyUtilGTAIV();
-            byte[] key = keyUtil.FindKey(gameDir);
-            if (key == null)
-            {
-                Debug.LogError("[ECSWorldBootstrap] GTA IV version couldn't be detected at " + gameDir);
-                return;
-            }
-            KeyStore.SetKeyLoader(() => key);
-            fs.Open(gameDir);
+            fs.Open(resourceRoot);
+            Debug.Log($"[ECSWorldBootstrap] Using packaged map: {resourceRoot}");
 
             SetupLoadingScreenImages(fs);
 
             await Awaitable.NextFrameAsync();
             
-            // --- 3. Parse gta.dat + IMGs + IDEs + IPLs + water (managed, awaitable) ---
-            gameLoader = new GTADatLoader(gameDir, fs);
-            await gameLoader.LoadGameFiles(() => { /* legacy callback; ECS finalizes below */ });
+            // --- 3. Parse packaged archive index + IDEs + IPLs + water (managed, awaitable) ---
+            gameLoader = new GTADatLoader(resourceRoot, fs);
+            await gameLoader.LoadGameFiles(() => { /* ECS finalizes below */ }, packed: true);
             
             // --- 4. Resolver init ---
             LoadingScreen.AdvanceProgress("Configuring material resolver...", 0);
@@ -106,13 +94,14 @@ namespace IVUnity.ECS
             TryConfigurePromotion(world);
             TryConfigureUnload(world);
             TryConfigureEviction(world);
-            TryConfigurePedSpawn(world);
+            var flyingCamera = world.GetExistingSystemManaged<GameMode.FlyingCameraSpawnSystem>();
+            if (flyingCamera != null) flyingCamera.Enabled = true;
 
             // Hand the UI transition to InitialLoadGateSystem — it keeps the loading screen
             // up until the initial batch of entities has actually promoted to Loaded, then
             // calls LoadingScreen.Finish + GameCore.SetReady (publishes GameReadyTag).
             var gate = world.GetExistingSystemManaged<InitialLoadGateSystem>();
-            if (gate != null) gate.Arm();
+            if (gate != null) gate.Arm(waitForCollision: flyingCamera == null);
             else
             {
                 // Fallback if the gate system isn't in this world: release immediately.
@@ -162,12 +151,6 @@ namespace IVUnity.ECS
             var s = world.GetExistingSystemManaged<MeshCacheEvictionSystem>();
             if (s != null) s.Configure(MeshCache);
         }
-        private void TryConfigurePedSpawn(World world)
-        {
-            var s = world.GetExistingSystemManaged<GameMode.PedSpawnSystem>();
-            if (s != null) s.Configure(gameLoader.gameFiles, gameLoader.pedVariations, gameLoader.ideLoader.pedsDict, gameLoader.moveBlendFallbacks);
-        }
-
         private void OnDestroy()
         {
             ModelLoader?.Dispose();

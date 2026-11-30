@@ -34,21 +34,34 @@ public class GTADatLoader
         root = fs;
     }
 
-    public async Task LoadGameFiles(Action OnFinishLoad)
+    public async Task LoadGameFiles(Action OnFinishLoad, bool packed = false)
     {
         dat = new DatFileReader(gameDir, "common/data/gta.dat");
-        var imgList = new ImagesListReader(gameDir, "common/data/images.txt");
-
-        await MountImgsAndCacheFiles(imgList);
+        if (packed)
+            await Task.Run(() => IVUnity.ECS.MapResourcePack.LoadIndex(gameDir, gameFiles, baseGameWpls));
+        else
+            await IndexGameArchives();
         await LoadIdes();
         await LoadWpls();
         LoadWater();
-        LoadPedVariations();
-        LoadAnimGroups();
+        if (!packed)
+        {
+            LoadPedVariations();
+            LoadAnimGroups();
+        }
 
         LoadingScreen.ResetProgress();
         Debug.Log("Finished loading.");
         OnFinishLoad.Invoke();
+    }
+
+    public Task IndexGameArchives() =>
+        MountImgsAndCacheFiles(new ImagesListReader(gameDir, "common/data/images.txt"));
+
+    public void CloseGameArchives()
+    {
+        if (imgLoader == null) return;
+        foreach (var archive in imgLoader.imgs) archive.Close();
     }
 
     private async Task MountImgsAndCacheFiles(ImagesListReader imgList)
@@ -100,7 +113,7 @@ public class GTADatLoader
                 var files = imgLoader.imgs[i].GetAllFiles();
                 for (int j = 0; j < files.Count; j++)
                 {
-                    string key = files[j].Name.ToLower();
+                    string key = files[j].Name.ToLowerInvariant();
 
                     if (filePriority.TryGetValue(key, out var existingPri))
                     {
@@ -136,7 +149,7 @@ public class GTADatLoader
             for (int i = 0; i < ideFiles.Count; i++)
             {
                 LoadingScreen.AdvanceProgress(ideFiles[i]);
-                ideLoader.LoadIDE($"{gameDir}/{ideFiles[i].Replace(gameDir, "")}");
+                ideLoader.LoadIDE(ideFiles[i]);
             }
             LoadingScreen.ResetProgress();
 

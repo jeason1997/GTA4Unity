@@ -47,11 +47,10 @@ namespace IVUnity.ECS.GameMode
             var spawnPoint = Object.FindFirstObjectByType<SpawnPoint>();
             if (spawnPoint != null)
             {
-                startPos = spawnPoint.transform.position;
+                startPos = spawnPoint.transform.position + Vector3.up * 95f;
                 Vector3 euler = spawnPoint.transform.eulerAngles;
                 startYaw = euler.y;
-                startPitch = euler.x;
-                if (startPitch > 180f) startPitch -= 360f;
+                startPitch = 22f;
             }
 
             em.SetComponentData(e, LocalTransform.FromPositionRotation(
