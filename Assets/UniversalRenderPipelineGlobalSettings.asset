@@ -29,6 +29,7 @@ MonoBehaviour:
   m_StripUnusedVariants: 1
   m_StripScreenCoordOverrideVariants: 1
   supportRuntimeDebugDisplay: 0
+  m_EnableRenderGraph: 0
   m_Settings:
     m_SettingsList:
       m_List:
@@ -71,12 +72,12 @@ MonoBehaviour:
       m_List:
       - rid: 5026490352043819195
       - rid: 5026490352043819197
+      - rid: 5026490352043819198
       - rid: 5026490352043819200
       - rid: 5026490352043819202
       - rid: 5026490352043819204
       - rid: 5026490352043819205
       - rid: 5026490352043819207
-      - rid: 5026490352043819208
       - rid: 5026490352043819212
       - rid: 5026490352043819215
       - rid: 6435475821675937798
@@ -106,6 +107,8 @@ MonoBehaviour:
   references:
     version: 2
     RefIds:
+    - rid: -2
+      type: {class: , ns: , asm: }
     - rid: 2942347551504334848
       type: {class: RayTracingRenderPipelineResources, ns: UnityEngine.Rendering.UnifiedRayTracing, asm: Unity.UnifiedRayTracing.Runtime}
       data:
@@ -182,6 +185,7 @@ MonoBehaviour:
       type: {class: RenderGraphSettings, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.Runtime}
       data:
         m_Version: 0
+        m_EnableRenderCompatibilityMode: 0
     - rid: 5026490352043819199
       type: {class: URPShaderStrippingSetting, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.Runtime}
       data:

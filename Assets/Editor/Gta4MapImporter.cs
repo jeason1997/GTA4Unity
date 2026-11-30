@@ -201,6 +201,12 @@ public sealed class Gta4MapBuildCheck : IPreprocessBuildWithReport
                 throw new BuildFailedException("Use Tools > GTA IV > Build Android APK to keep the map data separate.");
             return;
         }
+        if (report.summary.platform == BuildTarget.iOS)
+        {
+            if (Directory.Exists(Path.Combine(Application.streamingAssetsPath, MapResourcePack.Folder)))
+                throw new BuildFailedException("Use Tools > GTA IV > Export iOS Xcode Project to keep the map data separate.");
+            return;
+        }
         string manifest = Path.Combine(Application.streamingAssetsPath, MapResourcePack.Folder, MapResourcePack.ManifestName);
         if (!File.Exists(manifest))
             throw new BuildFailedException("Import the GTA IV map first using Tools > GTA IV > Import Map Resources.");

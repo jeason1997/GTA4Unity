@@ -33,7 +33,7 @@ namespace IVUnity.ECS
         public static async Task<string> OpenAsync()
         {
             await Task.CompletedTask;
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if (UNITY_ANDROID || UNITY_IOS) && !UNITY_EDITOR
             string root = Path.Combine(Application.persistentDataPath, Folder);
 #else
             string root = Path.Combine(Application.streamingAssetsPath, Folder);

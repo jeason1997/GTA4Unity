@@ -220,15 +220,35 @@ public class RageUnityTexture
         bool decodeBlocks = textureFile != null &&
                             (format == TextureFormat.DXT1 || format == TextureFormat.DXT5) &&
                             !SystemInfo.SupportsTextureFormat(format);
-        var texture = new Texture2D(width, height, decodeBlocks ? TextureFormat.RGBA32 : format, mipChain);
+        int uploadLevel = level;
+        int uploadWidth = width;
+        int uploadHeight = height;
+        bool uploadMipChain = mipChain;
+#if UNITY_IOS && !UNITY_EDITOR
+        if (decodeBlocks)
+        {
+            const int maxDimension = 256;
+            while (System.Math.Max(uploadWidth, uploadHeight) > maxDimension && uploadLevel + 1 < textureFile.Levels)
+            {
+                int nextWidth = (int)textureFile.GetWidth(uploadLevel + 1);
+                int nextHeight = (int)textureFile.GetHeight(uploadLevel + 1);
+                if (nextWidth < 4 || nextHeight < 4 || nextWidth % 4 != 0 || nextHeight % 4 != 0) break;
+                uploadLevel++;
+                uploadWidth = nextWidth;
+                uploadHeight = nextHeight;
+            }
+        }
+#endif
+        var texture = new Texture2D(uploadWidth, uploadHeight,
+            decodeBlocks ? TextureFormat.RGBA32 : format, uploadMipChain);
         texture.name = name;
 
         if (textureFile != null)
         {
-            using var native = textureFile.GetTextureDataNative(level, Allocator.TempJob);
+            using var native = textureFile.GetTextureDataNative(uploadLevel, Allocator.TempJob);
             if (decodeBlocks)
             {
-                texture.SetPixels32(TextureDecoder.DecodeBlocks(native, width, height, rageTextureType));
+                texture.SetPixels32(TextureDecoder.DecodeBlocks(native, uploadWidth, uploadHeight, rageTextureType));
             }
             else
             {
@@ -238,7 +258,7 @@ public class RageUnityTexture
             }
         }
 
-        texture.Apply(decodeBlocks && mipChain, true);
+        texture.Apply(decodeBlocks && uploadMipChain, true);
         cached = texture;
         return texture;
     }

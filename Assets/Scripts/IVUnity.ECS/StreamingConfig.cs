@@ -27,13 +27,23 @@ namespace IVUnity.ECS
         public static StreamingConfig Default => new StreamingConfig
         {
             CellSize              = 100f,
+#if UNITY_IOS && !UNITY_EDITOR
+            MaxLoadsPerFrame      = 8,
+            MaxUploadsPerFrame    = 2,
+            MaxPromotionsPerFrame = 32,
+#else
             MaxLoadsPerFrame      = 32,
             MaxUploadsPerFrame    = 8,
             MaxPromotionsPerFrame = 64,
+#endif
             MeshCacheSizeMB       = 2048,
             StreamInDistance      = 300f,
             StreamOutDistance     = 500f,
+#if UNITY_IOS && !UNITY_EDITOR
+            LodDistanceScale      = 0.65f,
+#else
             LodDistanceScale      = 1f,
+#endif
         };
     }
 }

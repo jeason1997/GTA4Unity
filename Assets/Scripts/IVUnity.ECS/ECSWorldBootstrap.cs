@@ -39,6 +39,9 @@ namespace IVUnity.ECS
 
         private async void Start()
         {
+#if UNITY_IOS && !UNITY_EDITOR
+            Application.targetFrameRate = 60;
+#endif
             try
             {
                 await BootstrapAsync();
@@ -80,9 +83,14 @@ namespace IVUnity.ECS
 
             Catalog     = new ModelCatalog();
             MeshCache   = new MeshCache();
+            var flyingCamera = world.GetExistingSystemManaged<GameMode.FlyingCameraSpawnSystem>();
+#if UNITY_IOS && !UNITY_EDITOR
+            ModelLoader = new ModelLoader(maxParallel: 3);
+            if (flyingCamera == null) CollisionBuilder.StartBuild(this, gameLoader, transform);
+#else
             ModelLoader = new ModelLoader(maxParallel: 8);
-
             CollisionBuilder.StartBuild(this, gameLoader, transform);
+#endif
             WorldEntityBaker.Bake(em, gameLoader, Catalog, StreamingConfig.Default.CellSize);
             IVUnity.WaterBuilder.Build(gameLoader.waterPlanes, gameLoader.root, transform);
             // IVUnity.CollisionDebugRenderer.RenderAll(gameLoader, transform);
@@ -94,7 +102,6 @@ namespace IVUnity.ECS
             TryConfigurePromotion(world);
             TryConfigureUnload(world);
             TryConfigureEviction(world);
-            var flyingCamera = world.GetExistingSystemManaged<GameMode.FlyingCameraSpawnSystem>();
             if (flyingCamera != null) flyingCamera.Enabled = true;
 
             // Hand the UI transition to InitialLoadGateSystem — it keeps the loading screen
