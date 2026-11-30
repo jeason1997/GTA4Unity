@@ -105,17 +105,24 @@ public class GTADatLoader
 
             for (int i = 0; i < imgLoader.imgs.Count; i++)
             {
-                string imgPath = i < allImgFiles.Count ? allImgFiles[i] : "";
-                imgPriority.TryGetValue(imgPath, out var thisPri);
-
-                bool isBaseGameImg = imgPriority.ContainsKey(imgPath);
+                string imgPath = Path.GetFullPath(imgLoader.imgsPath[i]);
+                string relativeImgPath = Path.GetRelativePath(gameDir, imgPath).Replace('\\', '/');
+                bool isListedImg = imgPriority.TryGetValue(imgPath, out var thisPri);
+                bool isBaseGameArchive = relativeImgPath.StartsWith("pc/", StringComparison.OrdinalIgnoreCase) ||
+                                         relativeImgPath.StartsWith("common/", StringComparison.OrdinalIgnoreCase);
 
                 var files = imgLoader.imgs[i].GetAllFiles();
                 for (int j = 0; j < files.Count; j++)
                 {
                     string key = files[j].Name.ToLowerInvariant();
 
-                    if (filePriority.TryGetValue(key, out var existingPri))
+                    bool isWpl = key.EndsWith(".wpl", StringComparison.Ordinal);
+                    bool isBasePlacement = isBaseGameArchive && (isListedImg ||
+                        key.Contains("_stream") || key.Contains("_strbig"));
+                    if (isWpl && !isBasePlacement && baseGameWpls.Contains(key)) continue;
+
+                    if (filePriority.TryGetValue(key, out var existingPri) &&
+                        !(isWpl && isBasePlacement && !baseGameWpls.Contains(key)))
                     {
                         if (thisPri.pri < existingPri.pri) continue;
                         if (thisPri.pri == existingPri.pri && thisPri.ord <= existingPri.ord) continue;
@@ -124,7 +131,7 @@ public class GTADatLoader
                     gameFiles[key] = files[j];
                     filePriority[key] = thisPri;
 
-                    if (isBaseGameImg && key.EndsWith(".wpl"))
+                    if (isWpl && isBasePlacement)
                         baseGameWpls.Add(key);
                 }
 
@@ -132,7 +139,8 @@ public class GTADatLoader
             }
 
             LoadingScreen.ResetProgress();
-            Debug.Log($"Cached {gameFiles.Count} files from {imgLoader.imgs.Count} IMGs");
+            Debug.Log($"Cached {gameFiles.Count} files from {imgLoader.imgs.Count} IMGs; " +
+                      $"{baseGameWpls.Count} base-game archived WPLs");
         });
     }
 
@@ -196,8 +204,8 @@ public class GTADatLoader
 
             int baseCount = loadedNames.Count;
 
-            // Pass 2: streaming WPLs from base game IMGs only (images.txt listed)
-            // Engine only mounts images.txt IMGs in base game mode.
+            // Pass 2: streaming WPLs from base-game archives only
+            // Some base-game streaming WPLs live in archives absent from images.txt.
             // DLC/episode IMGs are never mounted — their WPLs must be excluded.
             int skippedDlc = 0;
             foreach (string wplKey in baseGameWpls)
