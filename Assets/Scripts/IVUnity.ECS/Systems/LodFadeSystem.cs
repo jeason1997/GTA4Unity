@@ -15,7 +15,13 @@ namespace IVUnity.ECS
         private EntityQuery loadedRootQuery;
         private EntityQuery subMeshQuery;
 
-        private NativeParallelHashMap<Entity, int> renderingChildCount;
+        private struct ChildCoverage
+        {
+            public int Count;
+            public float ParentAlpha;
+        }
+
+        private NativeParallelHashMap<Entity, ChildCoverage> childCoverage;
         private NativeParallelHashMap<Entity, float> fadingMap;
 
         protected override void OnCreate()
@@ -25,6 +31,7 @@ namespace IVUnity.ECS
 
             hdChildQuery = new EntityQueryBuilder(Allocator.Temp)
                 .WithAll<WorldInstanceTag, LodRef, LocalTransform, DrawDist, StreamingState>()
+                .WithAll<Child>()
                 .Build(EntityManager);
 
             loadedRootQuery = new EntityQueryBuilder(Allocator.Temp)
@@ -36,13 +43,13 @@ namespace IVUnity.ECS
                 .WithAllRW<StippleAlpha>()
                 .Build(EntityManager);
 
-            renderingChildCount = new NativeParallelHashMap<Entity, int>(1024, Allocator.Persistent);
+            childCoverage = new NativeParallelHashMap<Entity, ChildCoverage>(1024, Allocator.Persistent);
             fadingMap = new NativeParallelHashMap<Entity, float>(1024, Allocator.Persistent);
         }
 
         protected override void OnDestroy()
         {
-            if (renderingChildCount.IsCreated) renderingChildCount.Dispose();
+            if (childCoverage.IsCreated) childCoverage.Dispose();
             if (fadingMap.IsCreated) fadingMap.Dispose();
         }
 
@@ -56,15 +63,15 @@ namespace IVUnity.ECS
 
             var loadedFilter = new StreamingState { Value = StreamingStateValue.Loaded };
 
-            renderingChildCount.Clear();
+            childCoverage.Clear();
             fadingMap.Clear();
 
             // Step 1: count HD children within draw distance per LOD parent
             hdChildQuery.SetSharedComponentFilter(loadedFilter);
             int hdCount = hdChildQuery.CalculateEntityCount();
 
-            if (renderingChildCount.Capacity < math.max(hdCount / 4, 64))
-                renderingChildCount.Capacity = math.max(hdCount / 4, 64);
+            if (childCoverage.Capacity < hdCount)
+                childCoverage.Capacity = hdCount;
 
             var dep = Dependency;
 
@@ -78,7 +85,8 @@ namespace IVUnity.ECS
                     LodRefHandle = GetComponentTypeHandle<LodRef>(true),
                     TransformHandle = GetComponentTypeHandle<LocalTransform>(true),
                     DrawDistHandle = GetComponentTypeHandle<DrawDist>(true),
-                    ChildCount = renderingChildCount,
+                    BoundRadiusHandle = GetComponentTypeHandle<BoundRadius>(true),
+                    Coverage = childCoverage,
                 }.Schedule(hdChildQuery, dep);
             }
             hdChildQuery.ResetFilter();
@@ -107,9 +115,8 @@ namespace IVUnity.ECS
                 DrawDistHandle = GetComponentTypeHandle<DrawDist>(true),
                 BoundRadiusHandle = GetComponentTypeHandle<BoundRadius>(true),
                 LodLevelHandle = GetComponentTypeHandle<LodLevel>(true),
-                ChildLodDistHandle = GetComponentTypeHandle<ChildLodDist>(true),
                 LodChildCountHandle = GetComponentTypeHandle<LodChildCount>(true),
-                RenderingChildCount = renderingChildCount,
+                Coverage = childCoverage,
                 FadingMap = fadingMap.AsParallelWriter(),
             }.Schedule(loadedRootQuery, dep);
 
@@ -141,8 +148,9 @@ namespace IVUnity.ECS
             [ReadOnly] public ComponentTypeHandle<LodRef> LodRefHandle;
             [ReadOnly] public ComponentTypeHandle<LocalTransform> TransformHandle;
             [ReadOnly] public ComponentTypeHandle<DrawDist> DrawDistHandle;
+            [ReadOnly] public ComponentTypeHandle<BoundRadius> BoundRadiusHandle;
 
-            public NativeParallelHashMap<Entity, int> ChildCount;
+            public NativeParallelHashMap<Entity, ChildCoverage> Coverage;
 
             public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex,
                 bool useEnabledMask, in Unity.Burst.Intrinsics.v128 chunkEnabledMask)
@@ -150,21 +158,28 @@ namespace IVUnity.ECS
                 var lodRefs = chunk.GetNativeArray(ref LodRefHandle);
                 var transforms = chunk.GetNativeArray(ref TransformHandle);
                 var drawDists = chunk.GetNativeArray(ref DrawDistHandle);
+                bool hasBounds = chunk.Has(ref BoundRadiusHandle);
+                var bounds = hasBounds ? chunk.GetNativeArray(ref BoundRadiusHandle) : default;
 
                 for (int i = 0; i < chunk.Count; i++)
                 {
                     Entity lod = lodRefs[i].LodEntity;
                     if (lod == Entity.Null) continue;
 
-                    float dx = transforms[i].Position.x - CamX;
-                    float dz = transforms[i].Position.z - CamZ;
-                    float range = drawDists[i].Value * LodScale;
+                    BoundRadius bound = hasBounds ? bounds[i] : default;
+                    float range = drawDists[i].Value * LodScale + bound.Value;
+                    float distSq = bound.DistanceSquared(transforms[i].Position, CamX, CamZ);
+                    // The child's edge fade stays opaque through the first 3/4 of FadeZone.
+                    // Bring the fallback back during that interval, before any HD pixels disappear.
+                    const float overlap = FadeZone * 0.75f;
+                    float end = range + overlap;
+                    if (distSq >= end * end) continue;
 
-                    if (dx * dx + dz * dz < range * range)
-                    {
-                        ChildCount.TryGetValue(lod, out int count);
-                        ChildCount[lod] = count + 1;
-                    }
+                    float parentAlpha = distSq <= range * range ? 0f : (math.sqrt(distSq) - range) / overlap;
+                    Coverage.TryGetValue(lod, out var covered);
+                    covered.Count++;
+                    covered.ParentAlpha = math.max(covered.ParentAlpha, parentAlpha);
+                    Coverage[lod] = covered;
                 }
             }
         }
@@ -179,10 +194,9 @@ namespace IVUnity.ECS
             [ReadOnly] public ComponentTypeHandle<DrawDist> DrawDistHandle;
             [ReadOnly] public ComponentTypeHandle<BoundRadius> BoundRadiusHandle;
             [ReadOnly] public ComponentTypeHandle<LodLevel> LodLevelHandle;
-            [ReadOnly] public ComponentTypeHandle<ChildLodDist> ChildLodDistHandle;
             [ReadOnly] public ComponentTypeHandle<LodChildCount> LodChildCountHandle;
 
-            [ReadOnly] public NativeParallelHashMap<Entity, int> RenderingChildCount;
+            [ReadOnly] public NativeParallelHashMap<Entity, ChildCoverage> Coverage;
             public NativeParallelHashMap<Entity, float>.ParallelWriter FadingMap;
 
             public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex,
@@ -198,20 +212,14 @@ namespace IVUnity.ECS
                 bool hasLodLevel = chunk.Has(ref LodLevelHandle);
                 var lodLevels = hasLodLevel ? chunk.GetNativeArray(ref LodLevelHandle) : default;
 
-                bool hasChildLodDist = chunk.Has(ref ChildLodDistHandle);
-                var childLodDists = hasChildLodDist ? chunk.GetNativeArray(ref ChildLodDistHandle) : default;
-
                 bool hasChildCount = chunk.Has(ref LodChildCountHandle);
                 var childCounts = hasChildCount ? chunk.GetNativeArray(ref LodChildCountHandle) : default;
 
                 for (int i = 0; i < chunk.Count; i++)
                 {
-                    float ddx = transforms[i].Position.x - CamX;
-                    float ddz = transforms[i].Position.z - CamZ;
-                    float distSq = ddx * ddx + ddz * ddz;
-
-                    float radius = hasBounds ? bounds[i].Value : 0f;
-                    float effectiveDraw = drawDists[i].Value * LodScale + radius;
+                    BoundRadius bound = hasBounds ? bounds[i] : default;
+                    float distSq = bound.DistanceSquared(transforms[i].Position, CamX, CamZ);
+                    float effectiveDraw = drawDists[i].Value * LodScale + bound.Value;
 
                     // Fast path: entity well inside draw distance → alpha is 1.0
                     // Only entities within FadeZone of the edge can have alpha < 1.0
@@ -237,25 +245,8 @@ namespace IVUnity.ECS
                     {
                         Entity e = entities[i];
                         int totalChildren = hasChildCount ? childCounts[i].Value : 0;
-                        RenderingChildCount.TryGetValue(e, out int attached);
-
-                        float childLodDist;
-
-                        if (totalChildren > 0 && attached >= totalChildren && hasChildLodDist)
-                            childLodDist = childLodDists[i].Value * LodScale;
-                        else
-                            childLodDist = -1f;
-
-                        if (childLodDist >= 0f)
-                        {
-                            float fadeStart = childLodDist + FadeZone;
-                            if (dist <= fadeStart)
-                            {
-                                float t = math.saturate((dist - childLodDist) / FadeZone);
-                                alpha = math.min(alpha, t);
-                                if (alpha < 0.02f) alpha = 0.0f;
-                            }
-                        }
+                        if (totalChildren > 0 && Coverage.TryGetValue(e, out var covered) && covered.Count >= totalChildren)
+                            alpha = math.min(alpha, covered.ParentAlpha);
                     }
 
                     // Only add if NOT fully opaque — keeps the map tiny
@@ -318,13 +309,14 @@ namespace IVUnity.ECS
 
                 int total = hasChildCount ? em.GetComponentData<LodChildCount>(e).Value : 0;
                 float childDist = hasChildLodDist ? em.GetComponentData<ChildLodDist>(e).Value * lodScale : 0;
+                childCoverage.TryGetValue(e, out var covered);
 
                 var dbg = new DebugFadeReason
                 {
                     Value = FadeReason.None,
                     DistToCamera = dist,
                     ChildLodDistScaled = childDist,
-                    ChildrenLoaded = 0,
+                    ChildrenLoaded = covered.Count,
                     ChildrenTotal = total,
                 };
                 if (em.HasComponent<DebugFadeReason>(e))

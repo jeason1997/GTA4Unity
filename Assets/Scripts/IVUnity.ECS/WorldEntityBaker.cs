@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Transforms;
@@ -39,6 +40,17 @@ namespace IVUnity.ECS
         private static bool ContainsLod(string name) =>
             !string.IsNullOrEmpty(name) &&
             name.IndexOf("lod", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        private static (Vector3 Center, float Radius) WorldSphere(Ipl_INST instance, Item_OBJS definition)
+        {
+            if (definition == null) return (instance.unityPosition, 0f);
+            var sphere = definition.boundsSphere;
+            Vector3 center = RageCoordinates.Position(new Vector3(sphere.x, sphere.y, sphere.z));
+            var scale = instance.scale == Vector3.zero ? Vector3.one :
+                new Vector3(instance.scale.x, instance.scale.z, instance.scale.x);
+            return (instance.unityPosition + instance.unityRotation * Vector3.Scale(center, scale),
+                    sphere.w * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y)));
+        }
 
         public static void Bake(
             EntityManager em,
@@ -226,15 +238,15 @@ namespace IVUnity.ECS
             ulong sourceId = 0;
             int created = 0, skippedTobj = 0, skippedUnresolved = 0, skippedDuplicate = 0;
 
-            // LOD linkage: inst.lod is an index within the same IPL. We collect
-            // per-IPL (originalIndex → entity) + (originalIndex → inst) so a second
-            // pass can wire LodRef on HD entities and LodTag on LOD entities.
+            // Base placements use local indices. Stream partitions can reference the
+            // base WPL's original instance slots, including a shared LOD for many objects.
             var iplEntityMap = new Dictionary<int, Entity>();        // per-IPL: origIdx → entity
             var iplInstMap   = new Dictionary<int, Ipl_INST>();     // per-IPL: origIdx → inst
             var iplObjsMap   = new Dictionary<int, Item_OBJS>();    // per-IPL: origIdx → IDE def
             int lodLinked = 0, lodTagged = 0, crossFileLodLinks = 0;
-            var baseLodTargets = new Dictionary<(string File, int Index), (Entity Entity, Ipl_INST Instance)>();
+            var baseLodTargets = new Dictionary<(string File, int Index), (Entity Entity, Vector3 Center, float Radius)>();
             var crossFileParents = new Dictionary<int, Entity>();
+            var treeGroups = new Dictionary<Entity, (Vector3 Center, float Radius)>();
 
             // Streaming IPL tracking: gta.dat WPLs = base (-1), others = streaming
             StreamingIplRegistry.Clear();
@@ -294,6 +306,7 @@ namespace IVUnity.ECS
                     }
 
                     if (objDef == null) objsDict.TryGetValue(instanceName, out objDef);
+                    inst.name = instanceName;
 
                     // Skip TOBJ-flagged definitions — timed objects (emissive windows, night variants).
                     if (objDef != null && (objDef.flag2 & unchecked((int)0x80000000)) != 0)
@@ -429,6 +442,8 @@ namespace IVUnity.ECS
                         boundRadius = Mathf.Max(maxExtentX, maxExtentY);
                     }
                     em.AddComponentData(entity, new BoundRadius { Value = boundRadius });
+                    if (string.Equals(objDef?.textureName, "tree_lods", StringComparison.OrdinalIgnoreCase))
+                        treeGroups[entity] = WorldSphere(inst, objDef);
 
                     em.SetComponentData(entity, new InstanceOrigin { SourceId = sourceId });
 
@@ -455,11 +470,15 @@ namespace IVUnity.ECS
                 }
 
                 string placementFile = ipl.name?.ToLowerInvariant() ?? "";
+                bool hasBasePlacement = false;
                 if (isBase)
                 {
                     foreach (var kv in iplInstMap)
-                        if (ContainsLod(kv.Value.name))
-                            baseLodTargets[(placementFile, kv.Key)] = (iplEntityMap[kv.Key], kv.Value);
+                    {
+                        if (!ContainsLod(kv.Value.name)) continue;
+                        var (center, radius) = WorldSphere(kv.Value, iplObjsMap[kv.Key]);
+                        baseLodTargets[(placementFile, kv.Key)] = (iplEntityMap[kv.Key], center, radius);
+                    }
                 }
                 else
                 {
@@ -470,18 +489,18 @@ namespace IVUnity.ECS
                     if (streamSuffix >= 0)
                     {
                         string baseFile = placementFile.Substring(0, streamSuffix) + ".wpl";
+                        hasBasePlacement = StreamingIplRegistry.BaseWplNames.Contains(baseFile);
                         foreach (var kv in iplInstMap)
                         {
                             var child = kv.Value;
                             if (child.lod < 0 || !baseLodTargets.TryGetValue((baseFile, child.lod), out var parent))
                                 continue;
 
-                            // A matching index alone is ambiguous. Require the matching LOD name
-                            // and colocated origins before interpreting it as cross-file.
-                            string parentName = parent.Instance.name.Replace("_", "");
-                            string childName = child.name.Replace("_", "");
-                            if (!parentName.Equals("lod" + childName, StringComparison.OrdinalIgnoreCase) ||
-                                (parent.Instance.position - child.position).sqrMagnitude > 0.01f ||
+                            // A road's two origins may be offset. A tree cluster's origin can
+                            // be a whole block away. Validate the indexed LOD in world space.
+                            var (center, radius) = WorldSphere(child, iplObjsMap[kv.Key]);
+                            float reach = parent.Radius + radius + 0.1f;
+                            if ((parent.Center - center).sqrMagnitude > reach * reach ||
                                 !catalog.TryGet(em.GetComponentData<ModelRef>(parent.Entity).ModelHash, out _) ||
                                 !catalog.TryGet(em.GetComponentData<ModelRef>(iplEntityMap[kv.Key]).ModelHash, out _))
                                 continue;
@@ -498,8 +517,10 @@ namespace IVUnity.ECS
                 var lodTargets = new HashSet<int>(); // indices that are LOD targets
                 foreach (var kv in iplInstMap)
                 {
-                    if (kv.Value.lod >= 0 && !crossFileParents.ContainsKey(kv.Key))
-                        lodTargets.Add(kv.Value.lod);
+                    int target = kv.Value.lod;
+                    if (target < 0 || crossFileParents.ContainsKey(kv.Key)) continue;
+                    if (iplInstMap.TryGetValue(target, out var local) && (!hasBasePlacement || ContainsLod(local.name)))
+                        lodTargets.Add(target);
                 }
 
                 foreach (var lodIdx in lodTargets)
@@ -550,7 +571,7 @@ namespace IVUnity.ECS
                     }
 
                     bool hdExists = iplEntityMap.TryGetValue(kv.Key, out var hdEntity);
-                    bool lodExists = iplEntityMap.TryGetValue(lodIdx, out var lodEntity);
+                    bool lodExists = iplEntityMap.TryGetValue(lodIdx, out var lodEntity) && lodTargets.Contains(lodIdx);
 
                     if (!hdExists) { brokenHd++; continue; }
                     if (!lodExists) { brokenLod++; continue; }
@@ -595,7 +616,7 @@ namespace IVUnity.ECS
                     foreach (var kv in iplInstMap)
                     {
                         int lodIdx = kv.Value.lod;
-                        if (lodIdx < 0) continue;
+                        if (crossFileParents.ContainsKey(kv.Key) || !lodTargets.Contains(lodIdx)) continue;
                         if (!iplEntityMap.TryGetValue(kv.Key, out var childEntity)) continue;
                         if (!iplEntityMap.TryGetValue(lodIdx, out var parentEntity)) continue;
 
@@ -644,6 +665,7 @@ namespace IVUnity.ECS
                 LoadingScreen.AdvanceProgress(ipl.name, created - batchStart);
             }
 
+            ApplyTreeGroupBounds(em, treeGroups);
             Debug.Log(
                 $"[Baker] Created {created} root entities " +
                 $"(skipped {skippedUnresolved} unresolved, {skippedTobj} TOBJ, {skippedDuplicate} duplicate) " +
@@ -654,6 +676,26 @@ namespace IVUnity.ECS
                       $"{StreamingIplRegistry.BaseWplNames.Count} base (gta.dat)");
 
             Debug.Log($"[Baker] MLO: {loader.ideLoader.mloDict.Count} definitions loaded");
+        }
+
+        private static void ApplyTreeGroupBounds(EntityManager em, Dictionary<Entity, (Vector3 Center, float Radius)> groups)
+        {
+            // A single low-detail mesh contains billboards for every tree in the group.
+            // Give its replacements the same streaming boundary so a distant sibling
+            // cannot keep the billboard drawn through a nearby, fully detailed tree.
+            using var query = em.CreateEntityQuery(typeof(LodRef), typeof(LocalTransform), typeof(BoundRadius), typeof(DrawDist));
+            using var children = query.ToEntityArray(Allocator.Temp);
+            foreach (var child in children)
+            {
+                Entity parent = em.GetComponentData<LodRef>(child).LodEntity;
+                if (!groups.TryGetValue(parent, out var group) || group.Radius <= 0 ||
+                    !em.HasComponent<LodChildCount>(parent) || em.GetComponentData<LodChildCount>(parent).Value <= 1)
+                    continue;
+                float3 center = group.Center;
+                var pos = em.GetComponentData<LocalTransform>(child).Position;
+                em.SetComponentData(child, new BoundRadius { Value = group.Radius, CenterOffset = center.xz - pos.xz });
+                em.SetComponentData(child, new DrawDist { Value = em.GetComponentData<ChildLodDist>(parent).Value });
+            }
         }
     }
 }

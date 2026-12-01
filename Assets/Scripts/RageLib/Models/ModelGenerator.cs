@@ -13,42 +13,22 @@ namespace RageLib.Models
 {
     public static class ModelGenerator
     {
-        private static readonly Dictionary<string, RageUnityTexture> textureCache = new Dictionary<string, RageUnityTexture>();
-
-        private static Textures.Texture FindTexture(TextureFile textures, string name)
-        {
-            if (textures == null) return null;
-            return textures.FindTextureByName(name);
-        }
-
         private static RageUnityTexture GetTexture(string textureName, TextureFile attachedTexture, TextureFile[] externalTextures)
         {
-            lock (textureCache)
+            if (string.IsNullOrEmpty(textureName)) return null;
+
+            var texture = attachedTexture?.FindTextureByName(textureName);
+            if (texture != null) return texture.DecodeForModel();
+
+            if (externalTextures != null)
             {
-                if (string.IsNullOrEmpty(textureName)) return null;
-
-                if (textureCache.TryGetValue(textureName, out var cached))
-                    return cached;
-
-                var textureObj = FindTexture(attachedTexture, textureName);
-                if (textureObj == null && externalTextures != null)
+                foreach (var dictionary in externalTextures)
                 {
-                    for (int i = 0; i < externalTextures.Length; i++)
-                    {
-                        textureObj = FindTexture(externalTextures[i], textureName);
-                        if (textureObj != null) break;
-                    }
+                    texture = dictionary?.FindTextureByName(textureName);
+                    if (texture != null) return texture.DecodeForModel();
                 }
-
-                if (textureObj != null)
-                {
-                    var decodedTexture = textureObj.Decode() as RageUnityTexture;
-                    textureCache[textureName] = decodedTexture;
-                    return decodedTexture;
-                }
-
-                return null;
             }
+            return null;
         }
 
         internal static ModelNode GenerateModel(FragTypeModel fragTypeModel, TextureFile[] textures)

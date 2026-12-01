@@ -215,9 +215,11 @@ public class RageUnityTexture
     private bool uploadedPixelData;
     public bool HasPixelData => textureFile != null || (uploadedPixelData && cached != null);
 
-    public Texture2D GetUnityTexture() => GetUnityTexture(256);
+    // A long road strip or foliage atlas can retain more detail than a square
+    // texture for the same decoded pixel count on devices without native DXT.
+    public Texture2D GetUnityTexture() => GetUnityTexture(256 * 256, 1024);
 
-    internal Texture2D GetUnityTexture(int maxDecodedDimension)
+    internal Texture2D GetUnityTexture(int maxDecodedPixels, int maxDecodedEdge)
     {
         if (cached != null) return cached;
 
@@ -236,18 +238,9 @@ public class RageUnityTexture
 #if UNITY_IOS && !UNITY_EDITOR
         if (decodeBlocks)
         {
-            if (maxDecodedDimension < 1) throw new System.ArgumentOutOfRangeException(nameof(maxDecodedDimension));
-            int endLevel = level + CountAvailableCompressedMips();
-            while (System.Math.Max(sourceWidth, sourceHeight) > maxDecodedDimension && uploadLevel + 1 < endLevel)
-            {
-                uploadLevel++;
-                sourceWidth = (int)textureFile.GetWidth(uploadLevel);
-                sourceHeight = (int)textureFile.GetHeight(uploadLevel);
-            }
-            // Some world and splash textures have only a full-size DXT level.
-            // Average blocks directly into the smaller RGBA image before allocating its GPU texture.
-            while (System.Math.Max(sourceWidth, sourceHeight) > (maxDecodedDimension << downsampleLevels))
-                downsampleLevels++;
+            (uploadLevel, downsampleLevels) = SelectDecodedMip(maxDecodedPixels, maxDecodedEdge);
+            sourceWidth = (int)textureFile.GetWidth(uploadLevel);
+            sourceHeight = (int)textureFile.GetHeight(uploadLevel);
             uploadMipChain = true;
         }
 #endif
@@ -294,6 +287,31 @@ public class RageUnityTexture
     }
 
 #if UNITY_EDITOR || UNITY_STANDALONE || UNITY_IOS
+    private (int mip, int downsample) SelectDecodedMip(int maxPixels, int maxEdge)
+    {
+        if (maxPixels < 1 || maxEdge < 1) throw new System.ArgumentOutOfRangeException();
+        int mip = level, downsample = 0;
+        int w = width, h = height;
+        int endMip = level + CountAvailableCompressedMips();
+        while (w > maxEdge || h > maxEdge || (long)w * h > maxPixels)
+        {
+            if (mip + 1 < endMip)
+            {
+                mip++;
+                w = (int)textureFile.GetWidth(mip);
+                h = (int)textureFile.GetHeight(mip);
+            }
+            else
+            {
+                // Single-mip textures are averaged directly into the bounded output image.
+                downsample++;
+                w = (w + 1) / 2;
+                h = (h + 1) / 2;
+            }
+        }
+        return (mip, downsample);
+    }
+
     private int CountAvailableCompressedMips()
     {
         long availableBytes = System.Math.Min(textureFile.TextureDataLength,

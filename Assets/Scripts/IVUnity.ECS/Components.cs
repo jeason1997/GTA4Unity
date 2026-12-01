@@ -118,11 +118,17 @@ namespace IVUnity.ECS
     public struct BoundRadius : IComponentData
     {
         public float Value;
+        // Usually zero. Individual trees covered by one billboard group stream around
+        // a common center, while their actual mesh transforms stay at each tree.
+        public float2 CenterOffset;
+
+        public float DistanceSquared(float3 position, float cameraX, float cameraZ) =>
+            math.distancesq(position.xz + CenterOffset, new float2(cameraX, cameraZ));
     }
 
     /// <summary>
     /// Max draw distance of this entity's LOD children. Stored on the parent.
-    /// The parent fades when camera is within this distance (children cover it).
+    /// Baked for diagnostics. Runtime coverage uses each child's own position and bounds.
     /// Set during baking from max(children drawDist). Equivalent to
     /// fwLodData::m_childLodDistance in RAGE (fwEntityDef::m_childLodDist in map data).
     /// </summary>

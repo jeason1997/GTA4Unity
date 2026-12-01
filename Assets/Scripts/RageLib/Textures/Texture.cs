@@ -19,6 +19,7 @@
 \**********************************************************************/
 
 using System;
+using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
@@ -33,6 +34,8 @@ namespace RageLib.Textures
         public const int ThumbnailSize = 32;
 
         private RageUnityTexture _thumbnailCache;
+        private RageUnityTexture _modelTexture;
+        private static readonly Dictionary<(Hash128, uint, uint, TextureType, int), RageUnityTexture> modelTextures = new();
 
         internal Texture(TextureInfo info)
         {
@@ -119,6 +122,24 @@ namespace RageLib.Textures
         public RageUnityTexture Decode()
         {
             return Decode(0);
+        }
+
+        internal RageUnityTexture DecodeForModel()
+        {
+            // Many TXDs repeat names at different resolutions. Share GPU uploads only
+            // after the model resolved its own dictionary and the mip data matches.
+            lock (modelTextures)
+            {
+                if (_modelTexture != null) return _modelTexture;
+                var hash = Hash128.Compute(TextureData, TextureDataOffset, TextureDataLength);
+                var key = (hash, Width, Height, TextureType, Levels);
+                if (!modelTextures.TryGetValue(key, out _modelTexture))
+                {
+                    _modelTexture = Decode();
+                    modelTextures.Add(key, _modelTexture);
+                }
+                return _modelTexture;
+            }
         }
 
         public RageUnityTexture Decode(int level)
@@ -208,6 +229,7 @@ namespace RageLib.Textures
         {
             GetMipRange(level, out int offset, out int size);
             Buffer.BlockCopy(data, 0, TextureData, offset, size);
+            _modelTexture = null;
         }
 
         #region Implementation of IDisposable
@@ -215,6 +237,7 @@ namespace RageLib.Textures
         public void Dispose()
         {
             Info = null;
+            _modelTexture = null;
 
             if (_thumbnailCache != null)
             {

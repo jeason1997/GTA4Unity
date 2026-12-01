@@ -186,11 +186,9 @@ namespace IVUnity.ECS
 
                 for (int i = 0; i < chunk.Count; i++)
                 {
-                    float dx = transforms[i].Position.x - CamX;
-                    float dz = transforms[i].Position.z - CamZ;
-                    float distSq = dx * dx + dz * dz;
-                    float radius = hasBounds ? bounds[i].Value : 0f;
-                    float t = drawDists[i].Value * LodScale + radius;
+                    BoundRadius bound = hasBounds ? bounds[i] : default;
+                    float distSq = bound.DistanceSquared(transforms[i].Position, CamX, CamZ);
+                    float t = drawDists[i].Value * LodScale + bound.Value;
 
                     if (distSq < t * t)
                     {
@@ -226,11 +224,9 @@ namespace IVUnity.ECS
 
                 for (int i = 0; i < chunk.Count; i++)
                 {
-                    float dx = transforms[i].Position.x - CamX;
-                    float dz = transforms[i].Position.z - CamZ;
-                    float distSq = dx * dx + dz * dz;
-                    float radius = hasBounds ? bounds[i].Value : 0f;
-                    float t = (drawDists[i].Value * LodScale + radius) * UnloadMargin;
+                    BoundRadius bound = hasBounds ? bounds[i] : default;
+                    float distSq = bound.DistanceSquared(transforms[i].Position, CamX, CamZ);
+                    float t = (drawDists[i].Value * LodScale + bound.Value) * UnloadMargin;
 
                     if (distSq >= t * t)
                     {

@@ -190,7 +190,7 @@ namespace IVUnity.ECS.UI
         private static Texture2D DecodeSplash(RageLib.Textures.Texture image)
         {
 #if UNITY_IOS && !UNITY_EDITOR
-            return image.Decode().GetUnityTexture(1024);
+            return image.Decode().GetUnityTexture(1024 * 1024, 1024);
 #else
             return image.Decode().GetUnityTexture();
 #endif
