@@ -232,7 +232,9 @@ namespace IVUnity.ECS
             var iplEntityMap = new Dictionary<int, Entity>();        // per-IPL: origIdx → entity
             var iplInstMap   = new Dictionary<int, Ipl_INST>();     // per-IPL: origIdx → inst
             var iplObjsMap   = new Dictionary<int, Item_OBJS>();    // per-IPL: origIdx → IDE def
-            int lodLinked = 0, lodTagged = 0;
+            int lodLinked = 0, lodTagged = 0, crossFileLodLinks = 0;
+            var baseLodTargets = new Dictionary<(string File, int Index), (Entity Entity, Ipl_INST Instance)>();
+            var crossFileParents = new Dictionary<int, Entity>();
 
             // Streaming IPL tracking: gta.dat WPLs = base (-1), others = streaming
             StreamingIplRegistry.Clear();
@@ -249,6 +251,7 @@ namespace IVUnity.ECS
                 iplEntityMap.Clear();
                 iplInstMap.Clear();
                 iplObjsMap.Clear();
+                crossFileParents.Clear();
 
                 bool isBase = StreamingIplRegistry.BaseWplNames.Contains(ipl.name?.ToLower() ?? "");
                 int streamingIplIdx = isBase ? -1 : 0;
@@ -451,6 +454,43 @@ namespace IVUnity.ECS
                     created++;
                 }
 
+                string placementFile = ipl.name?.ToLowerInvariant() ?? "";
+                if (isBase)
+                {
+                    foreach (var kv in iplInstMap)
+                        if (ContainsLod(kv.Value.name))
+                            baseLodTargets[(placementFile, kv.Key)] = (iplEntityMap[kv.Key], kv.Value);
+                }
+                else
+                {
+                    int streamSuffix = placementFile.LastIndexOf("_stream", StringComparison.Ordinal);
+                    if (streamSuffix < 0)
+                        streamSuffix = placementFile.LastIndexOf("_strbig", StringComparison.Ordinal);
+
+                    if (streamSuffix >= 0)
+                    {
+                        string baseFile = placementFile.Substring(0, streamSuffix) + ".wpl";
+                        foreach (var kv in iplInstMap)
+                        {
+                            var child = kv.Value;
+                            if (child.lod < 0 || !baseLodTargets.TryGetValue((baseFile, child.lod), out var parent))
+                                continue;
+
+                            // A matching index alone is ambiguous. Require the matching LOD name
+                            // and colocated origins before interpreting it as cross-file.
+                            string parentName = parent.Instance.name.Replace("_", "");
+                            string childName = child.name.Replace("_", "");
+                            if (!parentName.Equals("lod" + childName, StringComparison.OrdinalIgnoreCase) ||
+                                (parent.Instance.position - child.position).sqrMagnitude > 0.01f ||
+                                !catalog.TryGet(em.GetComponentData<ModelRef>(parent.Entity).ModelHash, out _) ||
+                                !catalog.TryGet(em.GetComponentData<ModelRef>(iplEntityMap[kv.Key]).ModelHash, out _))
+                                continue;
+
+                            crossFileParents.Add(kv.Key, parent.Entity);
+                        }
+                    }
+                }
+
                 // --- LOD linkage pass for this IPL ---
                 // inst.lod >= 0: this HD instance's LOD replacement is at that index.
                 // inst.lod == -1: this instance IS a LOD (or has no LOD pair).
@@ -458,7 +498,8 @@ namespace IVUnity.ECS
                 var lodTargets = new HashSet<int>(); // indices that are LOD targets
                 foreach (var kv in iplInstMap)
                 {
-                    if (kv.Value.lod >= 0) lodTargets.Add(kv.Value.lod);
+                    if (kv.Value.lod >= 0 && !crossFileParents.ContainsKey(kv.Key))
+                        lodTargets.Add(kv.Value.lod);
                 }
 
                 foreach (var lodIdx in lodTargets)
@@ -479,6 +520,34 @@ namespace IVUnity.ECS
                 {
                     int lodIdx = kv.Value.lod;
                     if (lodIdx < 0) continue;
+
+                    if (crossFileParents.TryGetValue(kv.Key, out var baseLod))
+                    {
+                        Entity child = iplEntityMap[kv.Key];
+                        em.AddComponentData(child, new LodRef { LodEntity = baseLod });
+                        if (!em.HasComponent<LodTag>(baseLod))
+                        {
+                            em.AddComponent<LodTag>(baseLod);
+                            lodTagged++;
+                        }
+
+                        int childCount = em.HasComponent<LodChildCount>(baseLod)
+                            ? em.GetComponentData<LodChildCount>(baseLod).Value
+                            : 0;
+                        em.AddComponentData(baseLod, new LodChildCount { Value = childCount + 1 });
+
+                        float crossFileChildDraw = em.GetComponentData<DrawDist>(child).Value;
+                        float childDist = em.HasComponent<ChildLodDist>(baseLod)
+                            ? em.GetComponentData<ChildLodDist>(baseLod).Value
+                            : 0f;
+                        em.AddComponentData(baseLod, new ChildLodDist { Value = math.max(childDist, crossFileChildDraw) });
+                        var parentDraw = em.GetComponentData<DrawDist>(baseLod);
+                        parentDraw.Value = math.max(parentDraw.Value, math.min(crossFileChildDraw, 600f));
+                        em.SetComponentData(baseLod, parentDraw);
+                        lodLinked++;
+                        crossFileLodLinks++;
+                        continue;
+                    }
 
                     bool hdExists = iplEntityMap.TryGetValue(kv.Key, out var hdEntity);
                     bool lodExists = iplEntityMap.TryGetValue(lodIdx, out var lodEntity);
@@ -578,7 +647,7 @@ namespace IVUnity.ECS
             Debug.Log(
                 $"[Baker] Created {created} root entities " +
                 $"(skipped {skippedUnresolved} unresolved, {skippedTobj} TOBJ, {skippedDuplicate} duplicate) " +
-                $"LOD: {lodLinked} linked, {lodTagged} tagged  " +
+                $"LOD: {lodLinked} linked ({crossFileLodLinks} across files), {lodTagged} tagged  " +
                 $"Draw distance propagation: multi-pass upward through chains");
 
             Debug.Log($"[Baker] StreamingIPLs: {StreamingIplRegistry.StreamingWplCount} streaming, " +

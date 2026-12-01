@@ -230,6 +230,9 @@ half3 GTA_Lighting(half3 albedo, float3 normalWS, float3 positionWS)
     return clamp(albedo * lighting, 0.0, 16.0);
 }
 
+// Desktop camera enables indirect fill for surfaces the sun does not reach.
+half _GTA_DesktopShadowFill;
+
 half3 GTA_LightingWithShadow(half3 albedo, float3 normalWS, float3 positionWS)
 {
     float4 shadowCoord = TransformWorldToShadowCoord(positionWS);
@@ -242,7 +245,9 @@ half3 GTA_LightingWithShadow(half3 albedo, float3 normalWS, float3 positionWS)
     shadow *= saturate(NdotL * 4.0 + 0.5);
 
     half3 ambient = max(SampleSH(normalWS), 0.03);
-    ambient *= lerp(0.4, 1.0, shadow);
+    half shadowFill = (1.0h - shadow) * _GTA_DesktopShadowFill;
+    ambient *= lerp(0.4h, 1.0h, shadow) + 0.45h * shadowFill;
+    ambient = max(ambient, 0.12h * shadowFill);
 
     #if defined(_SCREEN_SPACE_OCCLUSION)
         float4 clipPos = TransformWorldToHClip(positionWS);

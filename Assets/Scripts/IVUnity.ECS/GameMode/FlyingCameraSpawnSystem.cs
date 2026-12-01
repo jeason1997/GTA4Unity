@@ -3,6 +3,7 @@ using Unity.Mathematics;
 using Unity.Physics;
 using Unity.Transforms;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using SphereCollider = Unity.Physics.SphereCollider;
 
 namespace IVUnity.ECS.GameMode
@@ -44,18 +45,27 @@ namespace IVUnity.ECS.GameMode
             float startYaw = 0f;
             float startPitch = 0f;
 
-            var spawnPoint = Object.FindFirstObjectByType<SpawnPoint>();
-            if (spawnPoint != null)
+            if (SceneManager.GetActiveScene().name == "ECSMain")
             {
-                startPos = spawnPoint.transform.position + Vector3.up * 95f;
-                Vector3 euler = spawnPoint.transform.eulerAngles;
-                startYaw = euler.y;
-                startPitch = 22f;
+                // Funland street entrance, facing the arcade, coaster and Wonder Wheel.
+                startPos = new float3(-1037.875f, 16.77074f, 566.04767f);
+                startYaw = -24.7f;
+                startPitch = -6.7f;
+            }
+            else
+            {
+                var spawnPoint = Object.FindFirstObjectByType<SpawnPoint>();
+                if (spawnPoint != null)
+                {
+                    startPos = spawnPoint.transform.position + Vector3.up * 95f;
+                    startYaw = spawnPoint.transform.eulerAngles.y;
+                    startPitch = 22f;
+                }
             }
 
-            em.SetComponentData(e, LocalTransform.FromPositionRotation(
-                startPos,
-                quaternion.Euler(math.radians(startPitch), math.radians(startYaw), 0f)));
+            var rotation = quaternion.Euler(math.radians(startPitch), math.radians(startYaw), 0f);
+            em.SetComponentData(e, LocalTransform.FromPositionRotation(startPos, rotation));
+            em.SetComponentData(e, new CameraTarget { Position = startPos, Rotation = rotation });
 
             em.SetComponentData(e, new FlyingCameraSettings
             {

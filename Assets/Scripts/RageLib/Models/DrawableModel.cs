@@ -220,6 +220,10 @@ public class RageUnityTexture
         bool decodeBlocks = textureFile != null &&
                             (format == TextureFormat.DXT1 || format == TextureFormat.DXT5) &&
                             !SystemInfo.SupportsTextureFormat(format);
+#if UNITY_EDITOR || UNITY_STANDALONE
+        if (textureFile != null && TryCreateFilteredTexture(decodeBlocks, out cached))
+            return cached;
+#endif
         int uploadLevel = level;
         int uploadWidth = width;
         int uploadHeight = height;
@@ -262,4 +266,56 @@ public class RageUnityTexture
         cached = texture;
         return texture;
     }
+
+#if UNITY_EDITOR || UNITY_STANDALONE
+    private bool TryCreateFilteredTexture(bool decodeBlocks, out Texture2D texture)
+    {
+        texture = null;
+        bool compressed = format == TextureFormat.DXT1 || format == TextureFormat.DXT5;
+        if (compressed)
+        {
+            if (decodeBlocks) return false;
+            int validMipCount = 0;
+            long availableBytes = System.Math.Min(textureFile.TextureDataLength,
+                textureFile.TextureData.LongLength - textureFile.TextureDataOffset);
+            long bytes = 0;
+            for (int sourceMip = 0; sourceMip < textureFile.Levels; sourceMip++)
+            {
+                uint mipWidth = textureFile.GetWidth(sourceMip);
+                uint mipHeight = textureFile.GetHeight(sourceMip);
+                if (mipWidth < 4 || mipHeight < 4 || mipWidth % 4 != 0 || mipHeight % 4 != 0) break;
+
+                bytes += textureFile.GetTextureDataSize(sourceMip);
+                if (bytes > availableBytes) break;
+                if (sourceMip >= level) validMipCount++;
+            }
+
+            if (validMipCount < 2) return false;
+
+            texture = new Texture2D(width, height, format, validMipCount, false);
+            for (int mip = 0; mip < validMipCount; mip++)
+            {
+                using var data = textureFile.GetTextureDataNative(level + mip, Allocator.TempJob);
+                if (rageTextureType == TextureType.DXT3)
+                    TextureDecoder.ConvertDXT3ToDXT5(data);
+                texture.SetPixelData(data, mip);
+            }
+            texture.Apply(false, true);
+        }
+        else
+        {
+            if (rageTextureType != TextureType.A8R8G8B8) return false;
+
+            texture = new Texture2D(width, height, format, true);
+            using var data = textureFile.GetTextureDataNative(level, Allocator.TempJob);
+            texture.SetPixelData(data, 0);
+            texture.Apply(true, true);
+        }
+
+        texture.name = name;
+        texture.filterMode = FilterMode.Trilinear;
+        texture.anisoLevel = 8;
+        return true;
+    }
+#endif
 }
