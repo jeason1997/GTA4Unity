@@ -212,50 +212,66 @@ public class RageUnityTexture
     // MaterialKey → unique Material → unique BatchMaterialID, exhausting Unity's BRG
     // material pool and silently dropping meshes from the render).
     private Texture2D cached;
+    private bool uploadedPixelData;
+    public bool HasPixelData => textureFile != null || (uploadedPixelData && cached != null);
 
-    public Texture2D GetUnityTexture()
+    public Texture2D GetUnityTexture() => GetUnityTexture(256);
+
+    internal Texture2D GetUnityTexture(int maxDecodedDimension)
     {
         if (cached != null) return cached;
 
         bool decodeBlocks = textureFile != null &&
                             (format == TextureFormat.DXT1 || format == TextureFormat.DXT5) &&
                             !SystemInfo.SupportsTextureFormat(format);
-#if UNITY_EDITOR || UNITY_STANDALONE
-        if (textureFile != null && TryCreateFilteredTexture(decodeBlocks, out cached))
-            return cached;
+#if UNITY_EDITOR || UNITY_STANDALONE || UNITY_IOS
+        if (textureFile != null && TryCreateFilteredTexture(decodeBlocks, out var filtered))
+            return CacheTexture(filtered);
 #endif
         int uploadLevel = level;
-        int uploadWidth = width;
-        int uploadHeight = height;
+        int sourceWidth = width;
+        int sourceHeight = height;
+        int downsampleLevels = 0;
         bool uploadMipChain = mipChain;
 #if UNITY_IOS && !UNITY_EDITOR
         if (decodeBlocks)
         {
-            const int maxDimension = 256;
-            while (System.Math.Max(uploadWidth, uploadHeight) > maxDimension && uploadLevel + 1 < textureFile.Levels)
+            if (maxDecodedDimension < 1) throw new System.ArgumentOutOfRangeException(nameof(maxDecodedDimension));
+            int endLevel = level + CountAvailableCompressedMips();
+            while (System.Math.Max(sourceWidth, sourceHeight) > maxDecodedDimension && uploadLevel + 1 < endLevel)
             {
-                int nextWidth = (int)textureFile.GetWidth(uploadLevel + 1);
-                int nextHeight = (int)textureFile.GetHeight(uploadLevel + 1);
-                if (nextWidth < 4 || nextHeight < 4 || nextWidth % 4 != 0 || nextHeight % 4 != 0) break;
                 uploadLevel++;
-                uploadWidth = nextWidth;
-                uploadHeight = nextHeight;
+                sourceWidth = (int)textureFile.GetWidth(uploadLevel);
+                sourceHeight = (int)textureFile.GetHeight(uploadLevel);
             }
+            // Some world and splash textures have only a full-size DXT level.
+            // Average blocks directly into the smaller RGBA image before allocating its GPU texture.
+            while (System.Math.Max(sourceWidth, sourceHeight) > (maxDecodedDimension << downsampleLevels))
+                downsampleLevels++;
+            uploadMipChain = true;
         }
 #endif
+        int sampleStep = 1 << downsampleLevels;
+        int uploadWidth = (sourceWidth + sampleStep - 1) >> downsampleLevels;
+        int uploadHeight = (sourceHeight + sampleStep - 1) >> downsampleLevels;
+        Color32[] pixels = decodeBlocks ? TextureDecoder.DecodeBlocks(textureFile.GetMipSpan(uploadLevel),
+            sourceWidth, sourceHeight, rageTextureType, downsampleLevels) : null;
         var texture = new Texture2D(uploadWidth, uploadHeight,
             decodeBlocks ? TextureFormat.RGBA32 : format, uploadMipChain);
         texture.name = name;
 
         if (textureFile != null)
         {
-            using var native = textureFile.GetTextureDataNative(uploadLevel, Allocator.TempJob);
             if (decodeBlocks)
             {
-                texture.SetPixels32(TextureDecoder.DecodeBlocks(native, uploadWidth, uploadHeight, rageTextureType));
+                texture.SetPixels32(pixels);
+#if UNITY_IOS && !UNITY_EDITOR
+                SetTextureFiltering(texture);
+#endif
             }
             else
             {
+                using var native = textureFile.GetTextureDataNative(uploadLevel, Allocator.TempJob);
                 if (rageTextureType == TextureType.DXT3)
                     TextureDecoder.ConvertDXT3ToDXT5(native);
                 texture.LoadRawTextureData(native);
@@ -263,11 +279,40 @@ public class RageUnityTexture
         }
 
         texture.Apply(decodeBlocks && uploadMipChain, true);
-        cached = texture;
-        return texture;
+        return CacheTexture(texture);
     }
 
-#if UNITY_EDITOR || UNITY_STANDALONE
+    private Texture2D CacheTexture(Texture2D texture)
+    {
+        cached = texture;
+        uploadedPixelData = textureFile != null;
+#if UNITY_IOS && !UNITY_EDITOR
+        // A cached Unity texture no longer needs its source WTD and backing byte arrays.
+        textureFile = null;
+#endif
+        return cached;
+    }
+
+#if UNITY_EDITOR || UNITY_STANDALONE || UNITY_IOS
+    private int CountAvailableCompressedMips()
+    {
+        long availableBytes = System.Math.Min(textureFile.TextureDataLength,
+            textureFile.TextureData.LongLength - textureFile.TextureDataOffset);
+        int validMipCount = 0;
+        long bytes = 0;
+        for (int sourceMip = 0; sourceMip < textureFile.Levels; sourceMip++)
+        {
+            uint mipWidth = textureFile.GetWidth(sourceMip);
+            uint mipHeight = textureFile.GetHeight(sourceMip);
+            if (mipWidth < 4 || mipHeight < 4 || mipWidth % 4 != 0 || mipHeight % 4 != 0) break;
+
+            bytes += textureFile.GetTextureDataSize(sourceMip);
+            if (bytes > availableBytes) break;
+            if (sourceMip >= level) validMipCount++;
+        }
+        return validMipCount;
+    }
+
     private bool TryCreateFilteredTexture(bool decodeBlocks, out Texture2D texture)
     {
         texture = null;
@@ -275,21 +320,7 @@ public class RageUnityTexture
         if (compressed)
         {
             if (decodeBlocks) return false;
-            int validMipCount = 0;
-            long availableBytes = System.Math.Min(textureFile.TextureDataLength,
-                textureFile.TextureData.LongLength - textureFile.TextureDataOffset);
-            long bytes = 0;
-            for (int sourceMip = 0; sourceMip < textureFile.Levels; sourceMip++)
-            {
-                uint mipWidth = textureFile.GetWidth(sourceMip);
-                uint mipHeight = textureFile.GetHeight(sourceMip);
-                if (mipWidth < 4 || mipHeight < 4 || mipWidth % 4 != 0 || mipHeight % 4 != 0) break;
-
-                bytes += textureFile.GetTextureDataSize(sourceMip);
-                if (bytes > availableBytes) break;
-                if (sourceMip >= level) validMipCount++;
-            }
-
+            int validMipCount = CountAvailableCompressedMips();
             if (validMipCount < 2) return false;
 
             texture = new Texture2D(width, height, format, validMipCount, false);
@@ -313,9 +344,14 @@ public class RageUnityTexture
         }
 
         texture.name = name;
+        SetTextureFiltering(texture);
+        return true;
+    }
+
+    private static void SetTextureFiltering(Texture2D texture)
+    {
         texture.filterMode = FilterMode.Trilinear;
         texture.anisoLevel = 8;
-        return true;
     }
 #endif
 }

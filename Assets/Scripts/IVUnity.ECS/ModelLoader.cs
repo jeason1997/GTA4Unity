@@ -22,19 +22,32 @@ namespace IVUnity.ECS
     /// </summary>
     public sealed class ModelLoader : IDisposable
     {
-        public readonly ConcurrentQueue<ModelLoadResult> Results = new ConcurrentQueue<ModelLoadResult>();
+        private readonly ConcurrentQueue<ModelLoadResult> results = new ConcurrentQueue<ModelLoadResult>();
+        private readonly int maxOutstanding;
+        // Only the main thread dispatches requests and takes results for upload.
+        private int outstanding;
+        public int AvailableRequestSlots => maxOutstanding - outstanding;
 
         private readonly SemaphoreSlim semaphore;
         private readonly CancellationTokenSource cts = new CancellationTokenSource();
 
-        public ModelLoader(int maxParallel)
+        public ModelLoader(int maxParallel, int maxOutstanding = int.MaxValue)
         {
             semaphore = new SemaphoreSlim(maxParallel);
+            this.maxOutstanding = maxOutstanding;
+        }
+
+        public bool TryTakeResult(out ModelLoadResult result)
+        {
+            if (!results.TryDequeue(out result)) return false;
+            outstanding--;
+            return true;
         }
 
         public void Enqueue(uint hash, ModelCatalog.Entry entry)
         {
             var token = cts.Token;
+            outstanding++;
             _ = Task.Run(() =>
             {
                 try { semaphore.Wait(token); }
@@ -43,11 +56,11 @@ namespace IVUnity.ECS
                 try
                 {
                     var result = Parse(hash, entry);
-                    Results.Enqueue(result);
+                    results.Enqueue(result);
                 }
                 catch (Exception ex)
                 {
-                    Results.Enqueue(new ModelLoadResult
+                    results.Enqueue(new ModelLoadResult
                     {
                         Hash = hash,
                         Failed = true,

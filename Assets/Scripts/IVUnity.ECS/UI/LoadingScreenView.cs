@@ -117,6 +117,9 @@ namespace IVUnity.ECS.UI
         // =========================================================================
         public void Render(int current, int total, string label, bool finished)
         {
+#if UNITY_IOS && !UNITY_EDITOR
+            if (finished && splashesReady) ReleaseSplashTextures();
+#endif
             if (!TryResolveElements()) return;
 
             if (progressBar != null)
@@ -148,27 +151,49 @@ namespace IVUnity.ECS.UI
         public void LoadSplashTextures(File textureFile)
         {
             if (textureFile == null) return;
+            ReleaseSplashTextures();
 
             using var memStream = new MemoryStream(textureFile.GetData());
             var tex = new TextureFile();
             tex.Open(memStream);
-
-            var ordered = tex.Textures.OrderBy(t => t.Name).ToList();
-            int pairCount = Mathf.Max(0, (ordered.Count / 2) - 2);
-            for (int i = 0; i < pairCount; i++)
+            using (tex)
             {
-                int bg = i * 2;
-                int ch = i * 2 + 1;
-                if (bg < ordered.Count && ch < ordered.Count)
+                var ordered = tex.Textures.OrderBy(t => t.Name).ToList();
+                int pairCount = Mathf.Max(0, ordered.Count / 2 - 2);
+                if (pairCount == 0) return;
+                int firstPair = 0;
+#if UNITY_IOS && !UNITY_EDITOR
+                // Single-mip splash images expand to RGBA on iPhone. Decode one pair per launch.
+                firstPair = Random.Range(0, pairCount);
+                pairCount = 1;
+#endif
+                try
                 {
-                    backgroundTextures.Add(ordered[bg].Decode().GetUnityTexture());
-                    characterTextures.Add(ordered[ch].Decode().GetUnityTexture());
+                    for (int i = firstPair; i < firstPair + pairCount; i++)
+                    {
+                        backgroundTextures.Add(DecodeSplash(ordered[2 * i]));
+                        characterTextures.Add(DecodeSplash(ordered[2 * i + 1]));
+                    }
+                }
+                catch
+                {
+                    ReleaseSplashTextures();
+                    throw;
                 }
             }
 
-            splashesReady = pairCount > 0;
-            if (splashesReady) ShuffleSplash();
+            splashesReady = true;
+            ShuffleSplash();
             switchTimer = Time.time + switchLoadingScreenTime;
+        }
+
+        private static Texture2D DecodeSplash(RageLib.Textures.Texture image)
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            return image.Decode().GetUnityTexture(1024);
+#else
+            return image.Decode().GetUnityTexture();
+#endif
         }
 
         private void ShuffleSplash()
@@ -181,7 +206,20 @@ namespace IVUnity.ECS.UI
 
         private void OnDestroy()
         {
+            ReleaseSplashTextures();
             if (Instance == this) Instance = null;
+        }
+
+        private void ReleaseSplashTextures()
+        {
+            if (backgroundElement != null) backgroundElement.style.backgroundImage = StyleKeyword.Null;
+            if (characterElement != null) characterElement.style.backgroundImage = StyleKeyword.Null;
+            foreach (var texture in backgroundTextures) Destroy(texture);
+            foreach (var texture in characterTextures) Destroy(texture);
+            backgroundTextures.Clear();
+            characterTextures.Clear();
+            splashesReady = false;
+            initialSplashApplied = false;
         }
     }
 }

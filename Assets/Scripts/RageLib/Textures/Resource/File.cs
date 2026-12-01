@@ -89,11 +89,9 @@ namespace RageLib.Textures.Resource
             // Gfx - try zero-copy path if the stream is a MemoryStream
             if (graphicsMemory is MemoryStream gfxMs && gfxMs.TryGetBuffer(out var gfxBuffer))
             {
-                byte[] gfxData = gfxBuffer.Array;
-                int gfxOffset = gfxBuffer.Offset;
                 for (int i = 0; i < Header.TextureCount; i++)
                 {
-                    Textures[i].ReadData(gfxData);
+                    Textures[i].ReadData(gfxBuffer);
                 }
             }
             else
@@ -119,13 +117,11 @@ namespace RageLib.Textures.Resource
 
             // Read
 
-            var systemMem = new MemoryStream(res.SystemMemData);
-            var graphicsMem = new MemoryStream(res.GraphicsMemData);
+            using var systemMem = new MemoryStream(res.SystemMemData, writable: false);
+            using var graphicsMem = new MemoryStream(res.GraphicsMemData, 0, res.GraphicsMemData.Length,
+                writable: false, publiclyVisible: true);
 
             Open(systemMem, graphicsMem);
-
-            systemMem.Close();
-            graphicsMem.Close();
 
             // Save the resource file for later
             _resourceFile = res;

@@ -147,63 +147,54 @@ namespace RageLib.Textures
 
         public uint GetTextureDataSize(int level)
         {
-            var width = GetWidth(level);
-            var height = GetHeight(level);
-            uint size;
-
-            switch (TextureType)
-            {
-                case TextureType.DXT1:
-                    size = (width * height) / 2;
-                    break;
-                case TextureType.DXT3:
-                case TextureType.DXT5:
-                    size = width * height;
-                    break;
-                case TextureType.A8R8G8B8:
-                    size = width * height * 4;
-                    break;
-                case TextureType.L8:
-                    size = width * height;
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException();
-            }
-
-            return size;
+            return TextureInfo.GetMipDataSize(GetWidth(level), GetHeight(level), Info.Format);
         }
 
         public uint GetWidth(int level)
         {
-            return Width >> level;
+            return Math.Max(1u, Width >> level);
         }
 
         public uint GetHeight(int level)
         {
-            return Height >> level;
+            return Math.Max(1u, Height >> level);
+        }
+
+        private void GetMipRange(int level, out int offset, out int size)
+        {
+            if (level < 0 || level >= Math.Max(Levels, 1) || level >= 32)
+                throw new ArgumentOutOfRangeException(nameof(level));
+            long relative = 0;
+            for (int i = 0; i < level; i++)
+                relative += GetTextureDataSize(i);
+            size = checked((int)GetTextureDataSize(level));
+            long available = Math.Min(TextureDataLength, TextureData.LongLength - TextureDataOffset);
+            if (TextureDataOffset < 0 || size == 0 || relative + size > available)
+                throw new System.IO.InvalidDataException($"Incomplete mip {level} in texture '{Name}'.");
+            offset = checked(TextureDataOffset + (int)relative);
         }
 
         public byte[] GetTextureData(int level)
         {
-            uint offset = (uint)TextureDataOffset;
-            for (int i = 0; i < level; i++)
-                offset += GetTextureDataSize(i);
-            var size = (int)GetTextureDataSize(level);
+            GetMipRange(level, out int offset, out int size);
 
             if (level == 0 && TextureDataOffset == 0 && size == TextureData.Length)
                 return TextureData;
 
             var data = new byte[size];
-            Buffer.BlockCopy(TextureData, (int)offset, data, 0, size);
+            Buffer.BlockCopy(TextureData, offset, data, 0, size);
             return data;
+        }
+
+        internal ReadOnlySpan<byte> GetMipSpan(int level)
+        {
+            GetMipRange(level, out int offset, out int size);
+            return new ReadOnlySpan<byte>(TextureData, offset, size);
         }
 
         public unsafe NativeArray<byte> GetTextureDataNative(int level, Allocator allocator)
         {
-            uint offset = (uint)TextureDataOffset;
-            for (int i = 0; i < level; i++)
-                offset += GetTextureDataSize(i);
-            int size = (int)GetTextureDataSize(level);
+            GetMipRange(level, out int offset, out int size);
 
             var native = new NativeArray<byte>(size, allocator, NativeArrayOptions.UninitializedMemory);
             fixed (byte* src = &TextureData[offset])
@@ -215,12 +206,8 @@ namespace RageLib.Textures
 
         public void SetTextureData(int level, byte[] data)
         {
-            uint offset = (uint)TextureDataOffset;
-            for (var i = 0; i < level; i++)
-                offset += GetTextureDataSize(i);
-            var size = GetTextureDataSize(level);
-
-            Array.Copy(data, 0, TextureData, offset, size);
+            GetMipRange(level, out int offset, out int size);
+            Buffer.BlockCopy(data, 0, TextureData, offset, size);
         }
 
         #region Implementation of IDisposable

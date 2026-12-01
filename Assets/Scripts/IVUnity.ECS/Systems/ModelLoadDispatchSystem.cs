@@ -18,6 +18,33 @@ namespace IVUnity.ECS
         private EntityQuery hdPendingQuery;
         private readonly HashSet<uint> seen = new HashSet<uint>();
 
+#if UNITY_IOS && !UNITY_EDITOR
+        // Leave room for in-flight decompressions, GPU uploads and the rest of the frame.
+        private const ulong ReserveBytes = 256UL * 1024 * 1024;
+        private bool pausedForMemory;
+
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        private static extern System.UIntPtr os_proc_available_memory();
+
+        private bool HasStreamingHeadroom()
+        {
+            ulong available = os_proc_available_memory().ToUInt64();
+            if (pausedForMemory)
+            {
+                if (available < ReserveBytes + 64UL * 1024 * 1024) return false;
+                pausedForMemory = false;
+            }
+            else if (available < ReserveBytes)
+            {
+                pausedForMemory = true;
+                System.GC.Collect();
+                UnityEngine.Debug.Log($"[Streaming] Pausing model loads with {available / (1024 * 1024)} MiB available to the app");
+                return false;
+            }
+            return true;
+        }
+#endif
+
         public void Configure(ModelCatalog cat, MeshCache cache, ModelLoader loader)
         {
             this.catalog = cat;
@@ -44,7 +71,11 @@ namespace IVUnity.ECS
             if (catalog == null || meshCache == null || loader == null) return;
 
             var cfg = SystemAPI.GetSingleton<StreamingConfig>();
-            int budget = cfg.MaxLoadsPerFrame;
+            int budget = System.Math.Min(cfg.MaxLoadsPerFrame, loader.AvailableRequestSlots);
+            if (budget <= 0) return;
+#if UNITY_IOS && !UNITY_EDITOR
+            if (!HasStreamingHeadroom()) return;
+#endif
             seen.Clear();
 
             budget = DispatchPending(lodPendingQuery, budget);

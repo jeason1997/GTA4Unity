@@ -69,10 +69,17 @@ namespace RageLib.Textures.Resource
 
         public void ReadData(byte[] graphicsMemData)
         {
-            int dataSize = GetTotalDataSize();
-            TextureData = graphicsMemData;
-            TextureDataOffset = (int)RawDataOffset;
-            TextureDataLength = dataSize;
+            ReadData(new ArraySegment<byte>(graphicsMemData));
+        }
+
+        internal void ReadData(ArraySegment<byte> graphicsMemory)
+        {
+            if (RawDataOffset > graphicsMemory.Count)
+                throw new InvalidDataException("Texture offset is outside the graphics data: " + Name);
+            int offset = (int)RawDataOffset;
+            TextureData = graphicsMemory.Array;
+            TextureDataOffset = graphicsMemory.Offset + offset;
+            TextureDataLength = Math.Min(GetTotalDataSize(), graphicsMemory.Count - offset);
         }
 
         public void ReadData(BinaryReader br)
@@ -81,64 +88,47 @@ namespace RageLib.Textures.Resource
             br.BaseStream.Seek(RawDataOffset, SeekOrigin.Begin);
             TextureData = br.ReadBytes(dataSize);
             TextureDataOffset = 0;
-            TextureDataLength = dataSize;
+            TextureDataLength = TextureData.Length;
         }
 
         internal int GetTotalDataSize()
         {
             uint width = Width;
             uint height = Height;
+            int size = 0;
+            for (int level = 0; level < Math.Max(1, (int)Levels); level++)
+            {
+                size = checked(size + (int)GetMipDataSize(width, height, Format));
+                if (width <= 1 && height <= 1) break;
+                width = Math.Max(1u, width >> 1);
+                height = Math.Max(1u, height >> 1);
+            }
+            return size;
+        }
 
-            int dataSize;
-            switch (Format)
+        internal static uint GetMipDataSize(uint width, uint height, D3DFormat format)
+        {
+            switch (format)
             {
                 case D3DFormat.DXT1:
-                    dataSize = (int) (width*height/2);
-                    break;
                 case D3DFormat.DXT3:
                 case D3DFormat.DXT5:
-                    dataSize = (int) (width*height);
-                    break;
+                    // Even a 1x1 mip or the edge of a non-aligned texture occupies a whole 4x4 block.
+                    uint blockBytes = format == D3DFormat.DXT1 ? 8u : 16u;
+                    return checked(((width + 3) / 4) * ((height + 3) / 4) * blockBytes);
                 case D3DFormat.A8R8G8B8:
-                    dataSize = (int) (width*height*4);
-                    break;
+                    return checked(width * height * 4);
                 case D3DFormat.L8:
-                    dataSize = (int) (width*height);
-                    break;
+                    return checked(width * height);
                 default:
-                    throw new ArgumentOutOfRangeException();
+                    throw new ArgumentOutOfRangeException(nameof(format));
             }
-
-            int levels = Levels;
-            int levelDataSize = dataSize;
-            while(levels > 1)
-            {
-                dataSize += (levelDataSize/4);
-                
-                levelDataSize /= 4;
-
-                // clamp to 16 bytes
-                if (levelDataSize < 16)
-                {
-                    if (Format == D3DFormat.DXT1 && levelDataSize < 8)
-                    {
-                        levelDataSize = 8;
-                    }
-                    else
-                    {
-                        levelDataSize = 16;
-                    }
-                }
-
-                levels--;
-            }
-            return dataSize;
         }
 
         public void WriteData(BinaryWriter bw)
         {
             bw.BaseStream.Seek(RawDataOffset, SeekOrigin.Begin);
-            bw.Write(TextureData);
+            bw.Write(TextureData, TextureDataOffset, TextureDataLength);
         }
 
         #region IFileAccess Members

@@ -55,7 +55,7 @@ namespace IVUnity.ECS
 
             FlushMissingTextureReport();
 
-            while (budget > 0 && loader.Results.TryDequeue(out var result))
+            while (budget > 0 && loader.TryTakeResult(out var result))
             {
                 budget--;
                 var entry = cache.GetOrCreate(result.Hash);
@@ -184,12 +184,9 @@ namespace IVUnity.ECS
             }
         }
 
-        // A "real" texture has Decode()'d pixel bytes. The 1×1 placeholder ModelGenerator
-        // assigns when lookup fails has pixels=null, which renders as the GPU default
-        // (white). This is the actual indicator of "we got nothing useful".
         private static bool HasRealPixels(global::RageUnityTexture rut)
         {
-            return rut != null && rut.textureFile != null;
+            return rut?.HasPixelData == true;
         }
 
         // Diagnostic: collect (texture-name, slot) misses with per-key occurrence counts so

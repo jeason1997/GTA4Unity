@@ -517,11 +517,11 @@ namespace IVUnity.ECS.GameMode
 
                         if (sub.Material != null)
                         {
-                            Texture2D diffuse = sub.Material.mainTex?.textureFile != null
+                            Texture2D diffuse = sub.Material.mainTex?.HasPixelData == true
                                 ? sub.Material.mainTex.GetUnityTexture() : null;
-                            Texture2D normal = sub.Material.normalTex?.textureFile != null
+                            Texture2D normal = sub.Material.normalTex?.HasPixelData == true
                                 ? sub.Material.normalTex.GetUnityTexture() : null;
-                            Texture2D specular = sub.Material.specularTex?.textureFile != null
+                            Texture2D specular = sub.Material.specularTex?.HasPixelData == true
                                 ? sub.Material.specularTex.GetUnityTexture() : null;
 
                             if (meshIsSkinned)

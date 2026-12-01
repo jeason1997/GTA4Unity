@@ -30,9 +30,6 @@ namespace IVUnity.ECS
         public MeshCache    MeshCache   { get; private set; }
         public ModelLoader  ModelLoader { get; private set; }
 
-        private GTADatLoader gameLoader;
-        private RealFileSystem fs;
-
         private async void Start()
         {
 #if UNITY_IOS && !UNITY_EDITOR
@@ -52,7 +49,7 @@ namespace IVUnity.ECS
         private async Task BootstrapAsync()
         {
             string resourceRoot = await MapResourcePack.OpenAsync();
-            fs = new RealFileSystem();
+            var fs = new RealFileSystem();
             fs.Open(resourceRoot);
             Debug.Log($"[ECSWorldBootstrap] Using packaged map: {resourceRoot}");
 
@@ -61,7 +58,7 @@ namespace IVUnity.ECS
             await Awaitable.NextFrameAsync();
             
             // --- 3. Parse packaged archive index + IDEs + IPLs + water (managed, awaitable) ---
-            gameLoader = new GTADatLoader(resourceRoot, fs);
+            var gameLoader = new GTADatLoader(resourceRoot, fs);
             await gameLoader.LoadGameFiles(() => { /* ECS finalizes below */ }, packed: true);
             
             // --- 4. Resolver init ---
@@ -69,10 +66,10 @@ namespace IVUnity.ECS
             IVUnity.Resolver.MaterialResolver.Configure(gameLoader);
             
             // --- 5..8 on main thread ---
-            BakeAndFinalize();
+            BakeAndFinalize(gameLoader);
         }
 
-        private void BakeAndFinalize()
+        private void BakeAndFinalize(GTADatLoader gameLoader)
         {
             var world = World.DefaultGameObjectInjectionWorld;
             var em = world.EntityManager;
@@ -81,7 +78,8 @@ namespace IVUnity.ECS
             MeshCache   = new MeshCache();
             var flyingCamera = world.GetExistingSystemManaged<GameMode.FlyingCameraSpawnSystem>();
 #if UNITY_IOS && !UNITY_EDITOR
-            ModelLoader = new ModelLoader(maxParallel: 3);
+            // Bound parsed models waiting for upload as well as active decompressions.
+            ModelLoader = new ModelLoader(maxParallel: 2, maxOutstanding: 4);
             if (flyingCamera == null) CollisionBuilder.StartBuild(this, gameLoader, transform);
 #else
             ModelLoader = new ModelLoader(maxParallel: 8);
