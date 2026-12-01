@@ -26,7 +26,13 @@ namespace IVUnity.ECS.GameMode
 
         protected override void OnUpdate()
         {
-            if (Application.isMobilePlatform)
+            if (UI.SettingsMenu.BlocksGameplay)
+            {
+                moveFinger = lookFinger = -1;
+                if (!flyingQuery.IsEmpty) EntityManager.SetComponentData(flyingQuery.GetSingletonEntity(), default(FlyingCameraInput));
+                return;
+            }
+            if (Input.touchCount > 0 || moveFinger != -1 || lookFinger != -1)
             {
                 UpdateTouch();
                 return;
@@ -97,6 +103,7 @@ namespace IVUnity.ECS.GameMode
                 Touch touch = Input.GetTouch(i);
                 if (touch.phase == TouchPhase.Began)
                 {
+                    if (UI.SettingsMenu.HitsOpenButton(touch.position)) continue;
                     if (touch.position.x < Screen.width * 0.5f && moveFinger == -1)
                     {
                         moveFinger = touch.fingerId;

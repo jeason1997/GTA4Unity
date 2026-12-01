@@ -70,7 +70,7 @@ namespace IVUnity.ECS.UI
             if (uiDocument == null) uiDocument = GetComponent<UIDocument>();
             if (uiDocument == null) return false;
 
-            root = uiDocument.rootVisualElement;
+            root = uiDocument.rootVisualElement?.Q<VisualElement>(rootName);
             if (root == null) return false;
 
             if (styleSheet != null && !root.styleSheets.Contains(styleSheet))
@@ -117,9 +117,7 @@ namespace IVUnity.ECS.UI
         // =========================================================================
         public void Render(int current, int total, string label, bool finished)
         {
-#if UNITY_IOS && !UNITY_EDITOR
-            if (finished && splashesReady) ReleaseSplashTextures();
-#endif
+            if (finished && splashesReady && GameSettings.Profile.conserveTextureMemory) ReleaseSplashTextures();
             if (!TryResolveElements()) return;
 
             if (progressBar != null)
@@ -162,11 +160,11 @@ namespace IVUnity.ECS.UI
                 int pairCount = Mathf.Max(0, ordered.Count / 2 - 2);
                 if (pairCount == 0) return;
                 int firstPair = 0;
-#if UNITY_IOS && !UNITY_EDITOR
-                // Single-mip splash images expand to RGBA on iPhone. Decode one pair per launch.
-                firstPair = Random.Range(0, pairCount);
-                pairCount = 1;
-#endif
+                if (GameSettings.Profile.conserveTextureMemory)
+                {
+                    firstPair = Random.Range(0, pairCount);
+                    pairCount = 1;
+                }
                 try
                 {
                     for (int i = firstPair; i < firstPair + pairCount; i++)
@@ -189,11 +187,8 @@ namespace IVUnity.ECS.UI
 
         private static Texture2D DecodeSplash(RageLib.Textures.Texture image)
         {
-#if UNITY_IOS && !UNITY_EDITOR
-            return image.Decode().GetUnityTexture(1024 * 1024, 1024);
-#else
-            return image.Decode().GetUnityTexture();
-#endif
+            var texture = image.Decode();
+            return GameSettings.Profile.conserveTextureMemory ? texture.GetUnityTexture(1024 * 1024, 1024) : texture.GetUnityTexture();
         }
 
         private void ShuffleSplash()

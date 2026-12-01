@@ -24,26 +24,16 @@ namespace IVUnity.ECS
         /// </summary>
         public float LodDistanceScale;
 
-        public static StreamingConfig Default => new StreamingConfig
+        public static StreamingConfig FromSettings() => new StreamingConfig
         {
             CellSize              = 100f,
-#if UNITY_IOS && !UNITY_EDITOR
-            MaxLoadsPerFrame      = 8,
-            MaxUploadsPerFrame    = 2,
-            MaxPromotionsPerFrame = 32,
-#else
-            MaxLoadsPerFrame      = 32,
-            MaxUploadsPerFrame    = 8,
-            MaxPromotionsPerFrame = 64,
-#endif
+            MaxLoadsPerFrame      = GameSettings.Profile.loadsPerFrame,
+            MaxUploadsPerFrame    = GameSettings.Profile.uploadsPerFrame,
+            MaxPromotionsPerFrame = GameSettings.Profile.promotionsPerFrame,
             MeshCacheSizeMB       = 2048,
             StreamInDistance      = 300f,
             StreamOutDistance     = 500f,
-#if UNITY_IOS && !UNITY_EDITOR
-            LodDistanceScale      = 0.65f,
-#else
-            LodDistanceScale      = 1f,
-#endif
+            LodDistanceScale      = GameSettings.Current.lodPercent / 100f,
         };
     }
 }

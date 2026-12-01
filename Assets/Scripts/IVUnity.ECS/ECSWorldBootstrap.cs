@@ -29,12 +29,18 @@ namespace IVUnity.ECS
         public ModelCatalog Catalog     { get; private set; }
         public MeshCache    MeshCache   { get; private set; }
         public ModelLoader  ModelLoader { get; private set; }
+        private World activeWorld;
+        private CollisionBuilder collisions;
+        private Entity configEntity;
+        private Entity focusEntity;
+        private int appliedLodPercent;
+        private bool needsGround;
+        public bool CollisionLoading => collisions != null && collisions.IsLoading;
+        public bool GroundRequired => needsGround;
 
         private async void Start()
         {
-#if UNITY_IOS && !UNITY_EDITOR
-            Application.targetFrameRate = 60;
-#endif
+            GameSettings.Initialize();
             try
             {
                 await BootstrapAsync();
@@ -77,15 +83,23 @@ namespace IVUnity.ECS
             Catalog     = new ModelCatalog();
             MeshCache   = new MeshCache();
             var flyingCamera = world.GetExistingSystemManaged<GameMode.FlyingCameraSpawnSystem>();
-#if UNITY_IOS && !UNITY_EDITOR
-            // Bound parsed models waiting for upload as well as active decompressions.
-            ModelLoader = new ModelLoader(maxParallel: 2, maxOutstanding: 4);
-            if (flyingCamera == null) CollisionBuilder.StartBuild(this, gameLoader, transform);
-#else
-            ModelLoader = new ModelLoader(maxParallel: 8);
-            CollisionBuilder.StartBuild(this, gameLoader, transform);
-#endif
-            WorldEntityBaker.Bake(em, gameLoader, Catalog, StreamingConfig.Default.CellSize);
+            var profile = GameSettings.Profile;
+            ModelLoader = new ModelLoader(profile.modelWorkers, profile.outstandingModels);
+            WorldEntityBaker.Bake(em, gameLoader, Catalog, StreamingConfig.FromSettings());
+            activeWorld = world;
+            using var configQuery = em.CreateEntityQuery(typeof(StreamingConfig));
+            using var focusQuery = em.CreateEntityQuery(typeof(FocusPointData));
+            configEntity = configQuery.GetSingletonEntity();
+            focusEntity = focusQuery.GetSingletonEntity();
+            needsGround = flyingCamera == null;
+            if (needsGround)
+            {
+                var spawn = FindAnyObjectByType<GameMode.SpawnPoint>();
+                if (spawn != null) em.SetComponentData(focusEntity, new FocusPointData { Position = spawn.transform.position });
+            }
+            collisions = new CollisionBuilder(world, gameLoader);
+            GameSettings.Changed += ApplyWorldSettings;
+            ApplyWorldSettings();
             IVUnity.WaterBuilder.Build(gameLoader.waterPlanes, gameLoader.root, transform);
             // IVUnity.CollisionDebugRenderer.RenderAll(gameLoader, transform);
 
@@ -102,7 +116,7 @@ namespace IVUnity.ECS
             // up until the initial batch of entities has actually promoted to Loaded, then
             // calls LoadingScreen.Finish + GameCore.SetReady (publishes GameReadyTag).
             var gate = world.GetExistingSystemManaged<InitialLoadGateSystem>();
-            if (gate != null) gate.Arm(waitForCollision: flyingCamera == null);
+            if (gate != null) gate.Arm(waitForCollision: needsGround);
             else
             {
                 // Fallback if the gate system isn't in this world: release immediately.
@@ -152,8 +166,27 @@ namespace IVUnity.ECS
             var s = world.GetExistingSystemManaged<MeshCacheEvictionSystem>();
             if (s != null) s.Configure(MeshCache);
         }
+        private void ApplyWorldSettings()
+        {
+            if (appliedLodPercent != GameSettings.Current.lodPercent)
+            {
+                appliedLodPercent = GameSettings.Current.lodPercent;
+                activeWorld.EntityManager.SetComponentData(configEntity, StreamingConfig.FromSettings());
+            }
+            collisions.SetEnabled(needsGround || GameSettings.Current.cameraCollision);
+        }
+
+        private void Update()
+        {
+            if (collisions == null || !activeWorld.IsCreated) return;
+            var focus = activeWorld.EntityManager.GetComponentData<FocusPointData>(focusEntity);
+            collisions.Update(focus.Position, GameSettings.Current.collisionRadius);
+        }
+
         private void OnDestroy()
         {
+            GameSettings.Changed -= ApplyWorldSettings;
+            collisions?.Dispose();
             ModelLoader?.Dispose();
         }
     }

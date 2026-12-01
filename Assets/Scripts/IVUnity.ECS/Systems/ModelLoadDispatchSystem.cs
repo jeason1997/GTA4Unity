@@ -18,23 +18,21 @@ namespace IVUnity.ECS
         private EntityQuery hdPendingQuery;
         private readonly HashSet<uint> seen = new HashSet<uint>();
 
-#if UNITY_IOS && !UNITY_EDITOR
-        // Leave room for in-flight decompressions, GPU uploads and the rest of the frame.
-        private const ulong ReserveBytes = 256UL * 1024 * 1024;
         private bool pausedForMemory;
-
-        [System.Runtime.InteropServices.DllImport("__Internal")]
-        private static extern System.UIntPtr os_proc_available_memory();
 
         private bool HasStreamingHeadroom()
         {
-            ulong available = os_proc_available_memory().ToUInt64();
+            var readAvailable = IVUnity.Diagnostics.ProcessMemory.AvailableBytes;
+            int reserveMB = GameSettings.Profile.reserveMemoryMB;
+            if (reserveMB <= 0 || readAvailable == null) return true;
+            ulong reserveBytes = (ulong)reserveMB * 1024 * 1024;
+            ulong available = readAvailable();
             if (pausedForMemory)
             {
-                if (available < ReserveBytes + 64UL * 1024 * 1024) return false;
+                if (available < reserveBytes + 64UL * 1024 * 1024) return false;
                 pausedForMemory = false;
             }
-            else if (available < ReserveBytes)
+            else if (available < reserveBytes)
             {
                 pausedForMemory = true;
                 System.GC.Collect();
@@ -43,7 +41,6 @@ namespace IVUnity.ECS
             }
             return true;
         }
-#endif
 
         public void Configure(ModelCatalog cat, MeshCache cache, ModelLoader loader)
         {
@@ -73,9 +70,7 @@ namespace IVUnity.ECS
             var cfg = SystemAPI.GetSingleton<StreamingConfig>();
             int budget = System.Math.Min(cfg.MaxLoadsPerFrame, loader.AvailableRequestSlots);
             if (budget <= 0) return;
-#if UNITY_IOS && !UNITY_EDITOR
             if (!HasStreamingHeadroom()) return;
-#endif
             seen.Clear();
 
             budget = DispatchPending(lodPendingQuery, budget);

@@ -64,7 +64,7 @@ Shader "GTA IV/gta_glass_emissivenight"
                 // Subtle gloss specular from sun
                 Light mainLight = GetMainLight();
                 float3 H = normalize(mainLight.direction + V);
-                color += pow(saturate(dot(N, H)), 512.0) * 0.8 * mainLight.color;
+                color += pow(saturate(dot(N, H)), 512.0) * 0.8 * mainLight.color * GTA_BakedLight(i.positionWS,N,mainLight.direction).z;
 
                 color = GTA_ApplyFog(color, i.fogFactor);
                 float alpha = lerp(tex.a, 1.0, fresnel * 0.5);

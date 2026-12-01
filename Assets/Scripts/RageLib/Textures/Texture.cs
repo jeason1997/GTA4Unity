@@ -142,6 +142,12 @@ namespace RageLib.Textures
             }
         }
 
+        // An offline world bake visits every dictionary, in bounded batches.
+        public static void ClearSharedModelTextures()
+        {
+            lock (modelTextures) modelTextures.Clear();
+        }
+
         public RageUnityTexture Decode(int level)
         {
             return TextureDecoder.Decode(this, level);

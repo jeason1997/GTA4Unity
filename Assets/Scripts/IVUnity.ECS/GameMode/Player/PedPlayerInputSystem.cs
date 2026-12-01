@@ -22,6 +22,13 @@ namespace IVUnity.ECS.GameMode
 
             foreach (var (inputs, player) in SystemAPI.Query<RefRW<PedPlayerInputs>, RefRO<PedPlayer>>())
             {
+                if (UI.SettingsMenu.BlocksGameplay)
+                {
+                    inputs.ValueRW = default;
+                    if (player.ValueRO.ControlledCharacter != Entity.Null)
+                        SetMoveBlendSpeed(player.ValueRO.ControlledCharacter, 0f);
+                    continue;
+                }
                 float h = Input.GetAxisRaw("Horizontal");
                 float v = Input.GetAxisRaw("Vertical");
                 inputs.ValueRW.MoveInput = new float2(h, v);

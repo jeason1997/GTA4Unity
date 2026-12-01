@@ -10,6 +10,7 @@ Shader "GTA IV/gta_trees"
         Tags
         {
             "RenderPipeline" = "UniversalPipeline"
+            "GtaShadowAlpha" = "True"
             "RenderType" = "TransparentCutout"
             "Queue" = "AlphaTest"
         }

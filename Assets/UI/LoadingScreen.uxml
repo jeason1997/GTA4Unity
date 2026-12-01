@@ -1,10 +1,34 @@
 <ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements" editor-extension-mode="False">
+    <Style src="SettingsMenu.uss" />
     <ui:VisualElement name="loading-root" class="loading-root">
         <ui:VisualElement name="background" class="background" />
         <ui:VisualElement name="character" class="character" />
         <ui:VisualElement class="bottom-bar">
             <ui:Label name="loading-text" text="Loading..." class="loading-text" />
             <ui:ProgressBar name="progress-bar" low-value="0" high-value="100" class="progress-bar" />
+        </ui:VisualElement>
+    </ui:VisualElement>
+    <ui:VisualElement name="settings-layer" picking-mode="Ignore">
+        <ui:VisualElement name="settings-backdrop" />
+        <ui:VisualElement name="settings-safe" picking-mode="Ignore">
+            <ui:Button name="settings-open" text="设置" />
+            <ui:VisualElement name="settings-card">
+                <ui:VisualElement class="settings-header">
+                    <ui:Label text="设置" class="settings-title" />
+                    <ui:Button name="settings-close" text="完成" />
+                </ui:VisualElement>
+                <ui:ScrollView name="settings-scroll" mode="Vertical" horizontal-scroller-visibility="Hidden">
+                    <ui:Label text="画面" class="settings-section" />
+                    <ui:VisualElement name="display-choices" />
+                    <ui:Label name="settings-pixels" class="settings-note" />
+                    <ui:Label text="世界与镜头" class="settings-section" />
+                    <ui:VisualElement name="world-choices" />
+                    <ui:Label name="settings-collision-state" class="settings-note" />
+                </ui:ScrollView>
+                <ui:VisualElement class="settings-footer">
+                    <ui:Button name="settings-reset" text="恢复平台默认值" />
+                </ui:VisualElement>
+            </ui:VisualElement>
         </ui:VisualElement>
     </ui:VisualElement>
 </ui:UXML>

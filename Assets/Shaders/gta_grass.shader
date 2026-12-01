@@ -11,6 +11,7 @@ Shader "GTA IV/gta_grass"
         Tags
         {
             "RenderPipeline" = "UniversalPipeline"
+            "GtaShadowAlpha" = "True"
             "RenderType" = "TransparentCutout"
             "Queue" = "AlphaTest"
         }

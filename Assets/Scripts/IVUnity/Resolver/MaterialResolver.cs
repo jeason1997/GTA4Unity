@@ -94,7 +94,7 @@ namespace IVUnity.Resolver
         private static readonly Dictionary<string, Shader> shaderCache = new Dictionary<string, Shader>();
         private static Shader fallbackShader;
 
-        private static Shader ResolveShader(string rageShaderName)
+        public static Shader ResolveShader(string rageShaderName)
         {
             if (string.IsNullOrEmpty(rageShaderName))
                 rageShaderName = "gta_default";

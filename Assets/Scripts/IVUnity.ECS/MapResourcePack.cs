@@ -33,11 +33,8 @@ namespace IVUnity.ECS
         public static async Task<string> OpenAsync()
         {
             await Task.CompletedTask;
-#if (UNITY_ANDROID || UNITY_IOS) && !UNITY_EDITOR
-            string root = Path.Combine(Application.persistentDataPath, Folder);
-#else
-            string root = Path.Combine(Application.streamingAssetsPath, Folder);
-#endif
+            GameSettings.Initialize();
+            string root = Path.Combine(GameSettings.Profile.externalMap ? Application.persistentDataPath : Application.streamingAssetsPath, Folder);
             string manifestPath = Path.Combine(root, ManifestName);
             if (!System.IO.File.Exists(manifestPath))
                 throw new FileNotFoundException("Install the GTAIVMap data folder at " + root, manifestPath);
@@ -73,12 +70,10 @@ namespace IVUnity.ECS
             return Path.Combine(root, relative);
         }
 
-        internal static void LoadIndex(string root, Dictionary<string, RageFile> gameFiles, HashSet<string> baseGameWpls)
+        public static void LoadIndex(string root, Dictionary<string, RageFile> gameFiles, HashSet<string> baseGameWpls)
         {
             using var reader = new BinaryReader(System.IO.File.OpenRead(Path.Combine(root, IndexName)));
-#if UNITY_IOS
             bool restorePlacements = IsOriginalIosIndex(reader.BaseStream);
-#endif
             if (reader.ReadInt32() != Format)
                 throw new InvalidDataException("Unsupported map index version.");
             int count = reader.ReadInt32();
@@ -92,11 +87,9 @@ namespace IVUnity.ECS
                 long offset = reader.ReadInt64();
                 int length = reader.ReadInt32();
                 bool baseWpl = reader.ReadBoolean();
-#if UNITY_IOS
                 // This exact index contains one episode-only WPL. All other WPLs are base-game placements.
                 if (restorePlacements)
                     baseWpl = name.EndsWith(".wpl", StringComparison.Ordinal) && name != "bronx_e_stream8.wpl";
-#endif
                 string chunkPath = Path.Combine(root, ChunkName(chunk));
                 if (!chunkSizes.TryGetValue(chunk, out long chunkSize))
                     chunkSizes.Add(chunk, chunkSize = new FileInfo(chunkPath).Length);
@@ -113,7 +106,6 @@ namespace IVUnity.ECS
             Debug.Log($"[MapResourcePack] Indexed {count} resources across {chunkSizes.Count} local chunks");
         }
 
-#if UNITY_IOS
         // The first iPhone pack predates the importer fix. Its chunks match the corrected pack byte for byte.
         private static bool IsOriginalIosIndex(Stream index)
         {
@@ -123,7 +115,6 @@ namespace IVUnity.ECS
             index.Position = 0;
             return Convert.ToBase64String(digest) == "GiCFOat49t80d716ayCESrFHXfK3Y7GtgikLDMBlKa4=";
         }
-#endif
 
         private static byte[] ReadEntry(string path, long offset, int length)
         {

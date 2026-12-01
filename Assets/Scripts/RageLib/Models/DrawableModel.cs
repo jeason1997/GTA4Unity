@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using IVUnity.ECS;
 using RageLib.Textures;
 using RageLib.Textures.Decoder;
 using RageLib.Textures.Resource;
@@ -217,7 +218,11 @@ public class RageUnityTexture
 
     // A long road strip or foliage atlas can retain more detail than a square
     // texture for the same decoded pixel count on devices without native DXT.
-    public Texture2D GetUnityTexture() => GetUnityTexture(256 * 256, 1024);
+    public Texture2D GetUnityTexture()
+    {
+        GameSettings.Initialize();
+        return GetUnityTexture(GameSettings.Profile.decodedTexturePixels, GameSettings.Profile.decodedTextureEdge);
+    }
 
     internal Texture2D GetUnityTexture(int maxDecodedPixels, int maxDecodedEdge)
     {
@@ -226,24 +231,20 @@ public class RageUnityTexture
         bool decodeBlocks = textureFile != null &&
                             (format == TextureFormat.DXT1 || format == TextureFormat.DXT5) &&
                             !SystemInfo.SupportsTextureFormat(format);
-#if UNITY_EDITOR || UNITY_STANDALONE || UNITY_IOS
         if (textureFile != null && TryCreateFilteredTexture(decodeBlocks, out var filtered))
             return CacheTexture(filtered);
-#endif
         int uploadLevel = level;
         int sourceWidth = width;
         int sourceHeight = height;
         int downsampleLevels = 0;
         bool uploadMipChain = mipChain;
-#if UNITY_IOS && !UNITY_EDITOR
-        if (decodeBlocks)
+        if (decodeBlocks && maxDecodedPixels > 0 && maxDecodedEdge > 0)
         {
             (uploadLevel, downsampleLevels) = SelectDecodedMip(maxDecodedPixels, maxDecodedEdge);
             sourceWidth = (int)textureFile.GetWidth(uploadLevel);
             sourceHeight = (int)textureFile.GetHeight(uploadLevel);
             uploadMipChain = true;
         }
-#endif
         int sampleStep = 1 << downsampleLevels;
         int uploadWidth = (sourceWidth + sampleStep - 1) >> downsampleLevels;
         int uploadHeight = (sourceHeight + sampleStep - 1) >> downsampleLevels;
@@ -258,9 +259,7 @@ public class RageUnityTexture
             if (decodeBlocks)
             {
                 texture.SetPixels32(pixels);
-#if UNITY_IOS && !UNITY_EDITOR
                 SetTextureFiltering(texture);
-#endif
             }
             else
             {
@@ -279,14 +278,11 @@ public class RageUnityTexture
     {
         cached = texture;
         uploadedPixelData = textureFile != null;
-#if UNITY_IOS && !UNITY_EDITOR
         // A cached Unity texture no longer needs its source WTD and backing byte arrays.
-        textureFile = null;
-#endif
+        if (GameSettings.Profile.conserveTextureMemory) textureFile = null;
         return cached;
     }
 
-#if UNITY_EDITOR || UNITY_STANDALONE || UNITY_IOS
     private (int mip, int downsample) SelectDecodedMip(int maxPixels, int maxEdge)
     {
         if (maxPixels < 1 || maxEdge < 1) throw new System.ArgumentOutOfRangeException();
@@ -371,5 +367,4 @@ public class RageUnityTexture
         texture.filterMode = FilterMode.Trilinear;
         texture.anisoLevel = 8;
     }
-#endif
 }

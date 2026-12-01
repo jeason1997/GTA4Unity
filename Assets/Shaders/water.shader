@@ -196,10 +196,12 @@ Shader "GTA IV/water"
                 // Lighting: split ambient/direct so shadows stay colored
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 Light mainLight = GetMainLight(shadowCoord);
-                half shadow = mainLight.shadowAttenuation;
+                half4 baked = GTA_BakedLight(i.positionWS,normalWS,mainLight.direction,mainLight.shadowAttenuation,true);
+                half shadow = baked.z;
 
                 // Ambient: sky overhead tints water in shadow — push color in shadow
-                half3 ambient = max(SampleSH(float3(0, 1, 0)), 0.05);
+                half3 skyAmbient = max(SampleSH(float3(0, 1, 0)), 0.05);
+                half3 ambient = GTA_BakedAmbient(skyAmbient,skyAmbient,mainLight.color,baked);
                 half3 shadowTint = _HorizonColor.rgb * 0.6 + half3(0.03, 0.06, 0.12);
                 ambient = lerp(ambient + shadowTint, ambient, shadow);
 
@@ -221,7 +223,7 @@ Shader "GTA IV/water"
 
                 // SSS — warm backscatter when looking toward the sun through water
                 float sss = pow(saturate(dot(V, -mainLight.direction)), 5.0) * 0.12;
-                color += sss * _ShallowColor.rgb * mainLight.color;
+                color += sss * _ShallowColor.rgb * mainLight.color * lerp(1.0h,shadow,baked.w);
 
                 // Additional lights
                 #ifdef _ADDITIONAL_LIGHTS

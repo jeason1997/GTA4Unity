@@ -1,0 +1,5 @@
+{
+  "name": "IVUnity.ProcessMemory.Apple",
+  "references": ["IVUnity.ProcessMemory"],
+  "includePlatforms": ["iOS"]
+}

@@ -55,7 +55,7 @@ namespace IVUnity.ECS
 
                 try
                 {
-                    var result = Parse(hash, entry);
+                    var result = ReadModel(hash, entry);
                     results.Enqueue(result);
                 }
                 catch (Exception ex)
@@ -74,7 +74,7 @@ namespace IVUnity.ECS
             }, token);
         }
 
-        private static ModelLoadResult Parse(uint hash, ModelCatalog.Entry entry)
+        public static ModelLoadResult ReadModel(uint hash, ModelCatalog.Entry entry)
         {
             var result = new ModelLoadResult { Hash = hash };
 
@@ -141,6 +141,18 @@ namespace IVUnity.ECS
             }
 
             return result;
+        }
+
+        public static TextureFile[] GetTextures(ModelLoadResult result)
+        {
+            if (result.Textures != null) return result.Textures;
+            TextureFile embedded = result.ModelFile switch
+            {
+                ModelFile drawable => drawable.EmbeddedTextureFile,
+                ModelFragTypeFile fragment => fragment.EmbeddedTextureFile,
+                _ => null
+            };
+            return embedded == null ? null : new[] { embedded };
         }
 
         private static IModelFile OpenModelByExtension(ModelCatalog.Entry entry, byte[] data, out string reason)

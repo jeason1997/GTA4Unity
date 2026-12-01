@@ -56,7 +56,7 @@ namespace IVUnity.ECS
             EntityManager em,
             GTADatLoader loader,
             ModelCatalog catalog,
-            float cellSize)
+            StreamingConfig config)
         {
             // --- 1. Index Item_OBJS and items_tobj by modelName + GTA hash ---
             var objsDict   = new Dictionary<string, Item_OBJS>(System.StringComparer.OrdinalIgnoreCase);
@@ -198,7 +198,7 @@ namespace IVUnity.ECS
             // --- 3. Singleton entities ---
             var configEntity = em.CreateEntity();
             em.SetName(configEntity, "StreamingConfig");
-            em.AddComponentData(configEntity, StreamingConfig.Default);
+            em.AddComponentData(configEntity, config);
 
             var focusEntity = em.CreateEntity();
             em.SetName(focusEntity, "FocusPoint");
@@ -343,7 +343,7 @@ namespace IVUnity.ECS
                             em.AddComponentData(propEntity, new BoundRadius { Value = 0f });
                             em.SetComponentData(propEntity, new InstanceOrigin { SourceId = ++sourceId });
 
-                            int2 propCell = CellMath.PositionToCell(new float3(propUPos.x, propUPos.y, propUPos.z), cellSize);
+                            int2 propCell = CellMath.PositionToCell(new float3(propUPos.x, propUPos.y, propUPos.z), config.CellSize);
                             em.SetSharedComponent(propEntity, new CellIndex { Cell = propCell });
                             em.SetSharedComponent(propEntity, new StreamingState { Value = StreamingStateValue.Dormant });
                             em.SetSharedComponent(propEntity, new StreamingIplId { Value = streamingIplIdx });
@@ -454,7 +454,7 @@ namespace IVUnity.ECS
                     });
                     #endif
 
-                    int2 cell = CellMath.PositionToCell(new float3(uPos.x, uPos.y, uPos.z), cellSize);
+                    int2 cell = CellMath.PositionToCell(new float3(uPos.x, uPos.y, uPos.z), config.CellSize);
                     em.SetSharedComponent(entity, new CellIndex { Cell = cell });
                     em.SetSharedComponent(entity, new StreamingState { Value = StreamingStateValue.Dormant });
                     em.SetSharedComponent(entity, new StreamingIplId { Value = streamingIplIdx });

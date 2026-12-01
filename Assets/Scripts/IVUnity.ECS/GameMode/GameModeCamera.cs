@@ -1,9 +1,7 @@
 using Unity.Entities;
 using UnityEngine;
-#if UNITY_EDITOR || UNITY_STANDALONE || UNITY_IOS
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
-#endif
 
 namespace IVUnity.ECS.GameMode
 {
@@ -13,31 +11,79 @@ namespace IVUnity.ECS.GameMode
         private EntityQuery cameraQuery;
         private World world;
 
-#if UNITY_EDITOR || UNITY_STANDALONE || UNITY_IOS
         private static readonly int ShadowFill = Shader.PropertyToID("_GTA_ShadowFill");
         private RenderPipelineAsset previousPipeline;
         private UniversalRenderPipelineAsset gamePipeline;
+        private Camera gameCamera;
+        private UniversalAdditionalCameraData cameraData;
+        private int appliedWidth;
+        private float fullShadowDistance;
+        private int fullShadowResolution;
+        private int previousFrameRate;
+        private AnisotropicFiltering previousFiltering;
+        private readonly MapBakedLighting bakedLighting = new MapBakedLighting();
 
         private void OnEnable()
         {
-            var gameCamera = GetComponent<Camera>();
-            var cameraData = gameCamera.GetUniversalAdditionalCameraData();
-            gameCamera.allowMSAA = true;
+            GameSettings.Initialize();
+            gameCamera = GetComponent<Camera>();
+            cameraData = gameCamera.GetUniversalAdditionalCameraData();
+            previousFrameRate = Application.targetFrameRate;
+            previousFiltering = QualitySettings.anisotropicFiltering;
+            appliedWidth = 0;
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset current)
             {
                 previousPipeline = QualitySettings.renderPipeline;
                 gamePipeline = Instantiate(current);
-                gamePipeline.msaaSampleCount = Mathf.Max(4, current.msaaSampleCount);
-                gamePipeline.renderScale = 1f;
+                fullShadowDistance = current.shadowDistance;
+                fullShadowResolution = current.mainLightShadowmapResolution;
                 QualitySettings.renderPipeline = gamePipeline;
             }
-            cameraData.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
-            cameraData.antialiasingQuality = AntialiasingQuality.High;
             Shader.SetGlobalFloat(ShadowFill, 1f);
+            GameSettings.Changed += ApplySettings;
+            ApplySettings();
+        }
+
+        private void ApplySettings()
+        {
+            var settings = GameSettings.Current;
+            bakedLighting.SetEnabled(settings.bakedLighting);
+            if (GameSettings.Profile.windowed && !Application.isEditor && appliedWidth != settings.windowWidth)
+            {
+                Screen.SetResolution(settings.windowWidth, Mathf.RoundToInt(settings.windowWidth * 9f / 16f), FullScreenMode.Windowed);
+                appliedWidth = settings.windowWidth;
+            }
+            gameCamera.fieldOfView = settings.fieldOfView;
+            Application.targetFrameRate = settings.frameRate;
+            QualitySettings.anisotropicFiltering = settings.anisotropic ? AnisotropicFiltering.Enable : AnisotropicFiltering.Disable;
+            if (gamePipeline == null) return;
+
+            gamePipeline.renderScale = settings.renderPercent / 100f;
+            gamePipeline.upscalingFilter = settings.renderPercent < 100 && settings.fsr && FSRUtils.IsSupported()
+                ? UpscalingFilterSelection.FSR : UpscalingFilterSelection.Linear;
+            cameraData.renderShadows = settings.shadows > 0;
+            gamePipeline.shadowDistance = settings.shadows == 1 ? fullShadowDistance * 0.5f : fullShadowDistance;
+            gamePipeline.mainLightShadowmapResolution = settings.shadows == 1 ? fullShadowResolution / 2 : fullShadowResolution;
+
+            var aa = settings.antiAliasing;
+            int samples = aa == EdgeSmoothing.MSAA4 || aa == EdgeSmoothing.SMAAWithMSAA4 ? 4 : aa == EdgeSmoothing.MSAA2 ? 2 : 1;
+            gamePipeline.msaaSampleCount = samples;
+            gameCamera.allowMSAA = samples > 1;
+            cameraData.antialiasing = aa switch
+            {
+                EdgeSmoothing.FXAA => AntialiasingMode.FastApproximateAntialiasing,
+                EdgeSmoothing.SMAA or EdgeSmoothing.SMAAWithMSAA4 => AntialiasingMode.SubpixelMorphologicalAntiAliasing,
+                _ => AntialiasingMode.None
+            };
+            cameraData.antialiasingQuality = AntialiasingQuality.High;
         }
 
         private void OnDisable()
         {
+            bakedLighting.Dispose();
+            GameSettings.Changed -= ApplySettings;
+            Application.targetFrameRate = previousFrameRate;
+            QualitySettings.anisotropicFiltering = previousFiltering;
             Shader.SetGlobalFloat(ShadowFill, 0f);
             if (gamePipeline != null)
             {
@@ -47,7 +93,6 @@ namespace IVUnity.ECS.GameMode
                 gamePipeline = null;
             }
         }
-#endif
 
         private void LateUpdate()
         {
@@ -66,6 +111,7 @@ namespace IVUnity.ECS.GameMode
             var target = cameraQuery.GetSingleton<CameraTarget>();
             transform.position = target.Position;
             transform.rotation = target.Rotation;
+            bakedLighting.Update(transform.position);
         }
     }
 }

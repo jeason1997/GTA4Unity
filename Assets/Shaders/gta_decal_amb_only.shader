@@ -54,7 +54,11 @@ Shader "GTA IV/gta_decal_amb_only"
                 GTA_StippleClip(i.positionCS.xy, _StippleAlpha);
                 half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv);
                 half4 diffuse = half4(tex.rgb * i.color.rgb, tex.a * i.color.a);
-                half3 ambient = diffuse.rgb * SampleSH(normalize(i.normalWS));
+                float3 normalWS = normalize(i.normalWS);
+                Light sun = GetMainLight();
+                half4 baked = GTA_BakedLight(i.positionWS,normalWS,sun.direction);
+                half3 sky = SampleSH(normalWS);
+                half3 ambient = diffuse.rgb * GTA_BakedAmbient(sky,sky,sun.color,baked);
                 half3 color = GTA_ApplyFog(ambient, i.fogFactor);
                 return half4(color, diffuse.a);
             }

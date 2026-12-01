@@ -4,6 +4,18 @@ Loads GTA IV's world into Unity 6 using the Entity Component System. Reads the g
 
 Requires a licensed GTA IV installation. No game assets are included.
 
+## In-game settings
+
+Open **设置** in the top-right corner or press **F1**. Changes apply immediately and are saved locally. **恢复平台默认值** clears the saved overrides. The render-scale slider covers 10–95% in one-point steps and has a final stop at native 100%. At 50%, FSR 1.0 can upscale a quarter as many scene pixels to the full output size while the menu stays at output resolution. The field-of-view slider adjusts the vertical angle from 50° to 90°. Model detail distance presets scale each model's own draw distance.
+
+The defaults live in `Assets/Resources/Profiles`. The loader looks up the Unity `RuntimePlatform` name (for example `IPhonePlayer.json` or `Android.json`) and falls back to `Desktop.json`. To add a target, copy a profile and name it after the target. The `display` section contains the menu defaults. Shadow levels 0–2 select off, standard and high. Anti-aliasing values follow the `EdgeSmoothing` enum in `GameSettings.cs`.
+
+All targets use the same distance-based collision loader. Turning on free-camera collision loads nearby world bounds, using `collisionRadius` in metres. Tiles unload 50 metres beyond that radius to avoid repeated loads at the boundary.
+
+**烘焙光照与投影** enables baked sunlight, skylight and diffuse bounce. Static sunlight uses the HD map models, including the holes in alpha-tested materials. The baker samples at 3.125 cm in the sun's projection and stores fine visibility patterns for complex silhouettes and gaps. Smooth surfaces use a 12.5 cm grid. Lighting probes use the static collision surfaces for broad skylight occlusion and reflections. **实时阴影** adds live shadows from nearby objects. With both settings enabled, the near field uses real-time shadows and blends into baked sunlight at the shadow distance. The bake is opt-in on every profile.
+
+After importing a map, run **Tools → GTA IV → Bake Map Lighting** in the Unity editor before building. The baker uses the scene's directional light and stores 256 m tiles under `Assets/Resources/GTAIVLighting`. The player streams up to nine tiles around the camera. Solar shadows and bounce fade out if the light rotates away from its baked direction.
+
 ## Community
 
 Join the Discord server: https://discord.gg/AArdEqjuY

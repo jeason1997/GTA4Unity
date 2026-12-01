@@ -1,0 +1,11 @@
+{
+  "display": {
+    "windowWidth": 1920, "renderPercent": 100, "fsr": true,
+    "shadows": 1, "bakedLighting": false, "antiAliasing": 1, "lodPercent": 65, "anisotropic": true,
+    "frameRate": 60, "fieldOfView": 60, "cameraCollision": false, "collisionRadius": 200
+  },
+  "windowed": false, "externalMap": true, "modelWorkers": 2, "outstandingModels": 4,
+  "loadsPerFrame": 8, "uploadsPerFrame": 2, "promotionsPerFrame": 32,
+  "decodedTexturePixels": 65536, "decodedTextureEdge": 1024, "conserveTextureMemory": true,
+  "reserveMemoryMB": 0
+}

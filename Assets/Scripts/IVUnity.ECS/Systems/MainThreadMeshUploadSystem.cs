@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 using IVUnity.Resolver; // MaterialResolver
-using RageLib.Models;
-using RageLib.Textures;
 using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Rendering;           // EntitiesGraphicsSystem
@@ -78,16 +76,7 @@ namespace IVUnity.ECS
                     // Embedded-texture fallback: if no .wtd was resolved at bake time, use the
                     // model's own ShaderGroup.TextureDictionary. Matches the fallback in
                     // HighPerformanceLoader.ProcessLoadTask:382-410.
-                    TextureFile[] textures = result.Textures;
-                    if (textures == null)
-                    {
-                        TextureFile embedded = null;
-                        if      (result.ModelFile is ModelFile mf)        embedded = mf.EmbeddedTextureFile;
-                        else if (result.ModelFile is ModelFragTypeFile ff) embedded = ff.EmbeddedTextureFile;
-                        if (embedded != null) textures = new[] { embedded };
-                    }
-
-                    var modelNode = result.ModelFile.GetModel(textures);
+                    var modelNode = result.ModelFile.GetModel(ModelLoader.GetTextures(result));
                     ModelFlatten.Flatten(modelNode, flatBuffer);
 
                     var subs = new SubMeshRef[flatBuffer.Count];

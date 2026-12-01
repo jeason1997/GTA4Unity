@@ -3,6 +3,7 @@
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "GTA_BakedLighting.hlsl"
 
 // ---------------------------------------------------------------------------
 // Vertex input — covers all GTA IV shader variants.
@@ -204,9 +205,11 @@ half3 GTA_Lighting(half3 albedo, float3 normalWS, float3 positionWS)
     half NdotL = dot(normalWS, mainLight.direction);
     half wrapped = NdotL * 0.5 + 0.5;
 
-    half3 ambient = max(SampleSH(normalWS), 0.03);
+    half4 baked = GTA_BakedLight(positionWS,normalWS,mainLight.direction);
+    half3 sky = max(SampleSH(normalWS), 0.03);
+    half3 ambient = GTA_BakedAmbient(sky,sky,mainLight.color,baked);
 
-    half3 direct = mainLight.color * (wrapped * wrapped);
+    half3 direct = mainLight.color * (wrapped * wrapped) * baked.z;
 
     float3 viewDir = GetWorldSpaceNormalizeViewDir(positionWS);
     half NdotV = saturate(dot(normalWS, viewDir));
@@ -240,14 +243,15 @@ half3 GTA_LightingWithShadow(half3 albedo, float3 normalWS, float3 positionWS)
 
     half NdotL = dot(normalWS, mainLight.direction);
     half wrapped = NdotL * 0.5 + 0.5;
-    half shadow = mainLight.shadowAttenuation;
+    half4 baked = GTA_BakedLight(positionWS,normalWS,mainLight.direction,mainLight.shadowAttenuation,true);
+    half shadow = baked.z;
 
     shadow *= saturate(NdotL * 4.0 + 0.5);
 
-    half3 ambient = max(SampleSH(normalWS), 0.03);
+    half3 sky = max(SampleSH(normalWS), 0.03);
     half shadowFill = (1.0h - shadow) * _GTA_ShadowFill;
-    ambient *= lerp(0.4h, 1.0h, shadow) + 0.45h * shadowFill;
-    ambient = max(ambient, 0.12h * shadowFill);
+    half3 ambient = max(sky * (lerp(0.4h, 1.0h, shadow) + 0.45h * shadowFill), 0.12h * shadowFill);
+    ambient = GTA_BakedAmbient(ambient,sky,mainLight.color,baked);
 
     #if defined(_SCREEN_SPACE_OCCLUSION)
         float4 clipPos = TransformWorldToHClip(positionWS);
@@ -293,6 +297,7 @@ half3 GTA_LightingWithShadow(half3 albedo, float3 normalWS, float3 positionWS)
 half3 GTA_Specular(float3 normalWS, float3 positionWS, float3 lightDir, half3 lightColor,
                    half specMask, float shininess, half shadow)
 {
+    shadow = GTA_BakedLight(positionWS,normalWS,lightDir,shadow,true).z;
     float3 viewDir = GetWorldSpaceNormalizeViewDir(positionWS);
     float3 halfDir = normalize(lightDir + viewDir);
     half NdotH = saturate(dot(normalWS, halfDir));

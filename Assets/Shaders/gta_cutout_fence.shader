@@ -10,6 +10,7 @@ Shader "GTA IV/gta_cutout_fence"
         Tags
         {
             "RenderPipeline" = "UniversalPipeline"
+            "GtaShadowAlpha" = "True"
             "RenderType" = "TransparentCutout"
             "Queue" = "AlphaTest"
         }

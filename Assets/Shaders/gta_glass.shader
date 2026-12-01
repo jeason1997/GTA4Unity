@@ -62,11 +62,12 @@ Shader "GTA IV/gta_glass"
                 // Shadow-aware split lighting
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 Light mainLight = GetMainLight(shadowCoord);
-                half shadow = mainLight.shadowAttenuation;
+                half4 baked = GTA_BakedLight(i.positionWS,N,mainLight.direction,mainLight.shadowAttenuation,true);
+                half shadow = baked.z;
 
                 // Ambient: SH sky, persists in shadow
-                half3 ambient = max(SampleSH(N), 0.03);
-                ambient *= lerp(0.5, 1.0, shadow);
+                half3 sky = max(SampleSH(N), 0.03);
+                half3 ambient = GTA_BakedAmbient(sky*lerp(0.5h,1.0h,shadow),sky,mainLight.color,baked);
 
                 // Direct: squared wrap, killed by shadow
                 half NdotL = dot(N, mainLight.direction) * 0.5 + 0.5;

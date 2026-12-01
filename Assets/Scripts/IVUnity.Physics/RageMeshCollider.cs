@@ -21,6 +21,14 @@ namespace IVUnity.Physics
             NumKeyBitsOffset = UnsafeUtility.GetFieldOffset(field);
         }
 
+        // Hand runtime-created blobs to Unity Physics' fixed-step cleanup system.
+        // It also frees any remaining blobs when the physics world is destroyed.
+        public static void AttachOwned(EntityManager em, Entity entity, BlobAssetReference<Collider> blob)
+        {
+            em.SetComponentData(entity, new PhysicsCollider { Value = blob });
+            em.AddComponentData(entity, new ColliderBlobCleanupData { Value = blob });
+        }
+
         internal struct IndexedPrimitive
         {
             public float3x4 Vertices;

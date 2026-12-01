@@ -12,6 +12,7 @@ Shader "GTA IV/gta_default_skinned"
         Tags
         {
             "RenderPipeline" = "UniversalPipeline"
+            "GtaShadowAlpha" = "True"
             "RenderType" = "Opaque"
             "Queue" = "Geometry"
         }
