@@ -1,0 +1,49 @@
+#pragma kernel Prepare
+#pragma kernel Upscale
+#pragma kernel Sharpen
+#pragma only_renderers d3d11
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+// The path camera presents a regular 2D texture, including on D3D12.
+#define DISABLE_TEXTURE2D_X_ARRAY
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/TextureXR.hlsl"
+
+TEXTURE2D_X(_GtaPathFsrSource);
+RWTexture2D<float4> _GtaPathFsrDestination;
+SAMPLER(sampler_LinearClamp);
+#define FSR_INPUT_TEXTURE _GtaPathFsrSource
+#define FSR_INPUT_SAMPLER sampler_LinearClamp
+#include "Packages/com.unity.render-pipelines.core/Runtime/PostProcessing/Shaders/FSRCommon.hlsl"
+
+[numthreads(8, 8, 1)]
+void Prepare(uint3 thread : SV_DispatchThreadID)
+{
+    uint2 pixel = thread.xy;
+    uint2 size;
+    _GtaPathFsrDestination.GetDimensions(size.x, size.y);
+    if (any(pixel >= size)) return;
+    float3 color = LOAD_TEXTURE2D_X(_GtaPathFsrSource, pixel).rgb;
+    // The SDR EASU input is gamma 2.0.
+    _GtaPathFsrDestination[pixel] = float4(sqrt(saturate(color)), 1);
+}
+
+[numthreads(8, 8, 1)]
+void Upscale(uint3 thread : SV_DispatchThreadID)
+{
+    uint2 pixel = thread.xy;
+    uint2 size;
+    _GtaPathFsrDestination.GetDimensions(size.x, size.y);
+    if (any(pixel >= size)) return;
+    float3 color = ApplyEASU(pixel);
+    _GtaPathFsrDestination[pixel] = float4(color * color, 1);
+}
+
+[numthreads(8, 8, 1)]
+void Sharpen(uint3 thread : SV_DispatchThreadID)
+{
+    uint2 pixel = thread.xy;
+    uint2 size;
+    _GtaPathFsrDestination.GetDimensions(size.x, size.y);
+    if (any(pixel >= size)) return;
+    _GtaPathFsrDestination[pixel] = float4(ApplyRCAS(pixel), 1);
+}

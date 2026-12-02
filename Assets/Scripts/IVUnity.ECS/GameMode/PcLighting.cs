@@ -15,6 +15,13 @@ namespace IVUnity.ECS.GameMode
         private readonly StreamedMapRayTracing geometry;
         private readonly Cubemap sky;
         private readonly Cubemap displayedSky;
+        private readonly Camera camera;
+        private readonly HDAdditionalCameraData cameraData;
+        private readonly bool previousDynamicResolution;
+        private readonly bool previousHdrpDynamicResolution;
+        private PathTracingOutput pathOutput;
+        private int appliedRenderPercent = -1;
+        private bool appliedFsr;
         private readonly Light sun;
         private readonly float previousIntensity;
         private readonly LightUnit previousUnit;
@@ -33,6 +40,7 @@ namespace IVUnity.ECS.GameMode
         {
             if (!Available) throw new InvalidOperationException("The saved lighting mode requires Windows DX12, DXR and the map HDRP asset.");
             previousPipeline = QualitySettings.renderPipeline;
+            this.camera = camera;
             pipeline = UnityEngine.Object.Instantiate(FindPipeline());
             var settings = pipeline.currentPlatformRenderPipelineSettings;
             settings.lightLoopSettings.skyLightingOverrideLayerMask = 1 << 30;
@@ -52,10 +60,46 @@ namespace IVUnity.ECS.GameMode
             camera.allowMSAA = false;
             QualitySettings.renderPipeline = pipeline;
             geometry = new StreamedMapRayTracing(camera);
+            cameraData = camera.GetComponent<HDAdditionalCameraData>();
+            previousDynamicResolution = camera.allowDynamicResolution;
+            previousHdrpDynamicResolution = cameraData.allowDynamicResolution;
             geometry.SetSky(sky, displayedSky);
         }
 
-        public void Apply(int mode) => geometry.SetMode(mode);
+        public void Apply(int mode, DisplayOptions display)
+        {
+            geometry.SetMode(mode);
+            int pathPercent = mode == GameSettings.PathTracing ? display.renderPercent : 100;
+            if (pathPercent < 100)
+            {
+                pathOutput ??= new PathTracingOutput(camera);
+                pathOutput.Update(pathPercent, display.fsr && FSRUtils.IsSupported());
+            }
+            else if (pathOutput != null)
+            {
+                pathOutput.Dispose();
+                pathOutput = null;
+            }
+            int renderPercent = mode == GameSettings.PathTracing ? 100 : display.renderPercent;
+            bool useFsr = renderPercent < 100 && display.fsr && FSRUtils.IsSupported();
+            if (appliedRenderPercent == renderPercent && appliedFsr == useFsr) return;
+            appliedRenderPercent = renderPercent;
+            appliedFsr = useFsr;
+            var settings = pipeline.currentPlatformRenderPipelineSettings;
+            var dynamicResolution = settings.dynamicResolutionSettings;
+            dynamicResolution.enabled = renderPercent < 100;
+            dynamicResolution.dynResType = DynamicResolutionType.Software;
+            dynamicResolution.forceResolution = dynamicResolution.enabled;
+            dynamicResolution.forcedPercentage = renderPercent;
+            dynamicResolution.upsampleFilter = useFsr ? DynamicResUpscaleFilter.EdgeAdaptiveScalingUpres :
+                DynamicResUpscaleFilter.CatmullRom;
+            settings.dynamicResolutionSettings = dynamicResolution;
+            pipeline.currentPlatformRenderPipelineSettings = settings;
+            camera.allowDynamicResolution = dynamicResolution.enabled;
+            cameraData.allowDynamicResolution = dynamicResolution.enabled;
+        }
+
+        public void UpdateOutput() => pathOutput?.Update();
 
         private static Cubemap CaptureSky(Light sun, bool radiance)
         {
@@ -96,7 +140,10 @@ namespace IVUnity.ECS.GameMode
 
         public void Dispose()
         {
+            pathOutput?.Dispose();
             geometry.Dispose();
+            if (camera != null) camera.allowDynamicResolution = previousDynamicResolution;
+            if (cameraData != null) cameraData.allowDynamicResolution = previousHdrpDynamicResolution;
             if (QualitySettings.renderPipeline == pipeline) QualitySettings.renderPipeline = previousPipeline;
             UnityEngine.Object.Destroy(pipeline);
             if (sun != null)

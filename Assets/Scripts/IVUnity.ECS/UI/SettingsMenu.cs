@@ -73,7 +73,8 @@ namespace IVUnity.ECS.UI
                 v => (v == nativeStop ? 100 : v) + "%");
             bool supportsFsr = FSRUtils.IsSupported();
             Choice(displayRows, "放大方式", new[]{0,1}, () => Options.fsr ? 1 : 0, v => Options.fsr = v == 1,
-                v => Options.renderPercent == 100 ? "原生分辨率" : v == 1 && supportsFsr ? "FSR 1.0" : "双线性",
+                v => Options.renderPercent == 100 ? "原生分辨率" : v == 1 && supportsFsr ? "FSR 1.0" :
+                    GameSettings.ActiveLightingMode == GameSettings.RealtimeRayTracing ? "Catmull–Rom" : "双线性",
                 () => Options.renderPercent < 100 && supportsFsr);
             var shadows = new[]{"关闭","标准","高"};
             int[] lightingModes = { 0, 1, 2 };

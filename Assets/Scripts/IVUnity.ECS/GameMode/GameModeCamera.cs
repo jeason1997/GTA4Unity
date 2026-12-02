@@ -57,7 +57,7 @@ namespace IVUnity.ECS.GameMode
             var settings = GameSettings.Current;
             int lightingMode = GameSettings.ActiveLightingMode;
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
-            pcLighting?.Apply(lightingMode);
+            pcLighting?.Apply(lightingMode, settings);
 #endif
             bakedLighting.SetMode(lightingMode == 1 ? 1 : 0);
             bool funlandOnly = lightingMode == 2;
@@ -115,6 +115,9 @@ namespace IVUnity.ECS.GameMode
 
         private void LateUpdate()
         {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            pcLighting?.UpdateOutput();
+#endif
             if (world == null || !world.IsCreated)
             {
                 world = World.DefaultGameObjectInjectionWorld;

@@ -30,7 +30,6 @@ namespace IVUnity.ECS.GameMode
         private HDCamera attachedCamera;
         private readonly List<MaterialMeshInfo> lastBindings = new();
         private readonly List<LocalToWorld> lastTransforms = new();
-        private readonly List<bool> lastVisibility = new();
         private Vector3 lastOrigin;
         private bool hasBuilt;
 
@@ -79,12 +78,21 @@ namespace IVUnity.ECS.GameMode
             rayTracingProfile.Add<Tonemapping>().mode.Override(TonemappingMode.None);
             rayTracingProfile.Add<Bloom>().intensity.Override(0);
             rayTracingProfile.Add<Fog>().enabled.Override(false);
-            var ao = rayTracingProfile.Add<ScreenSpaceAmbientOcclusion>();
-            ao.intensity.Override(1);
+            var ao = rayTracingProfile.Add<ScreenSpaceAmbientOcclusion>(true);
+            ao.intensity.Override(1.65f);
             ao.rayTracing.Override(true);
+            ao.quality.Override(ScalableSettingLevelParameter.LevelCount);
+            ao.rayLength = 0.85f;
+            ao.sampleCount = 8;
+            ao.denoise = true;
+            ao.denoiserRadius = 0.2f;
+            ao.directLightingStrength.Override(0.2f);
             var gi = rayTracingProfile.Add<GlobalIllumination>();
             gi.tracing.Override(RayCastingMode.RayTracing);
+            gi.textureLodBias.Override(3);
+            gi.ambientProbeDimmer.Override(0.2f);
             gi.bounceCount.Override(3);
+            rayTracingProfile.Add<IndirectLightingController>();
             var path = rayTracingProfile.Add<PathTracing>();
             path.maximumSamples.Override(64);
 #if UNITY_64
@@ -106,8 +114,12 @@ namespace IVUnity.ECS.GameMode
         {
             rayTracingProfile.TryGet<GlobalIllumination>(out var gi);
             rayTracingProfile.TryGet<PathTracing>(out var path);
-            gi.enable.Override(mode == GameSettings.RealtimeRayTracing);
+            rayTracingProfile.TryGet<IndirectLightingController>(out var indirect);
+            bool realtime = mode == GameSettings.RealtimeRayTracing;
+            gi.enable.Override(realtime);
             path.enable.Override(mode == GameSettings.PathTracing);
+            indirect.indirectDiffuseLightingMultiplier.overrideState = realtime;
+            indirect.indirectDiffuseLightingMultiplier.value = realtime ? 1.3f : 1f;
         }
 
         private void BuildForCamera(ScriptableRenderContext context, Camera renderingCamera)
@@ -126,8 +138,7 @@ namespace IVUnity.ECS.GameMode
                 mapGeometry = world.EntityManager.CreateEntityQuery(
                     ComponentType.ReadOnly<SubMeshTag>(),
                     ComponentType.ReadOnly<MaterialMeshInfo>(),
-                    ComponentType.ReadOnly<LocalToWorld>(),
-                    ComponentType.ReadOnly<StippleAlpha>());
+                    ComponentType.ReadOnly<LocalToWorld>());
             }
 
             var graphics = world.GetExistingSystemManaged<EntitiesGraphicsSystem>();
@@ -137,7 +148,6 @@ namespace IVUnity.ECS.GameMode
             // Build after transform updates and relative to the camera, as HDRP does for its automatic structure.
             using var bindings = mapGeometry.ToComponentDataArray<MaterialMeshInfo>(Allocator.Temp);
             using var transforms = mapGeometry.ToComponentDataArray<LocalToWorld>(Allocator.Temp);
-            using var fades = mapGeometry.ToComponentDataArray<StippleAlpha>(Allocator.Temp);
             var origin = camera.transform.position;
             bool sameGeometry = hasBuilt && lastBindings.Count == bindings.Length;
             for (int index = 0; sameGeometry && index < bindings.Length; index++)
@@ -147,7 +157,6 @@ namespace IVUnity.ECS.GameMode
                 sameGeometry = previous.Mesh == binding.Mesh && previous.Material == binding.Material &&
                     previous.SubMesh == binding.SubMesh &&
                     previous.HasMaterialMeshIndexRange == binding.HasMaterialMeshIndexRange &&
-                    lastVisibility[index] == (fades[index].Value > 0) &&
                     lastTransforms[index].Value.Equals(transforms[index].Value);
             }
             attachedCamera = HDCamera.GetOrCreate(camera);
@@ -157,15 +166,12 @@ namespace IVUnity.ECS.GameMode
             accelerationStructure.ClearInstances();
             lastBindings.Clear();
             lastTransforms.Clear();
-            lastVisibility.Clear();
             for (int index = 0; index < bindings.Length; index++)
             {
                 var binding = bindings[index];
                 lastBindings.Add(binding);
                 lastTransforms.Add(transforms[index]);
-                lastVisibility.Add(fades[index].Value > 0);
-                if (binding.HasMaterialMeshIndexRange || binding.Mesh <= 0 || binding.Material <= 0 ||
-                    fades[index].Value <= 0) continue;
+                if (binding.HasMaterialMeshIndexRange || binding.Mesh <= 0 || binding.Material <= 0) continue;
                 var mesh = graphics.GetMesh(binding.MeshID);
                 var material = graphics.GetMaterial(binding.MaterialID);
                 if (mesh == null || material == null ||

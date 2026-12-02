@@ -116,14 +116,18 @@ namespace IVUnity.Resolver
             material.SetTexture("_BaseColorMap", albedo);
             material.SetTexture("_NormalMap", normal);
             string name = source.name;
-            bool transparent = name.Contains("glass", StringComparison.OrdinalIgnoreCase) ||
-                name.Contains("decal", StringComparison.OrdinalIgnoreCase);
-            if (transparent)
+            int queue = source.renderQueue;
+            bool cutout = queue == (int)UnityEngine.Rendering.RenderQueue.AlphaTest;
+            if (queue > (int)UnityEngine.Rendering.RenderQueue.GeometryLast)
+            {
                 material.SetFloat("_SurfaceType", 1);
-            else if (name.EndsWith("/gta_default", StringComparison.OrdinalIgnoreCase) ||
-                name.Contains("cutout", StringComparison.OrdinalIgnoreCase) ||
-                name.Contains("alpha", StringComparison.OrdinalIgnoreCase))
+                material.SetFloat("_TransparentSortPriority", queue - (int)UnityEngine.Rendering.RenderQueue.Transparent);
+            }
+            else if (cutout || name.EndsWith("/gta_default", StringComparison.OrdinalIgnoreCase))
+            {
                 material.SetFloat("_AlphaCutoffEnable", 1);
+                if (cutout) material.SetFloat("_DoubleSidedEnable", 1);
+            }
             UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(material);
             return material;
 #else

@@ -2,6 +2,7 @@ using Unity.Burst;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
+using Unity.Rendering;
 using Unity.Transforms;
 
 namespace IVUnity.ECS
@@ -10,6 +11,7 @@ namespace IVUnity.ECS
     public partial class LodFadeSystem : SystemBase
     {
         private const float FadeZone = 20f;
+        private const int MaxLodAncestorDepth = 10;
 
         private EntityQuery hdChildQuery;
         private EntityQuery loadedRootQuery;
@@ -41,6 +43,8 @@ namespace IVUnity.ECS
             subMeshQuery = new EntityQueryBuilder(Allocator.Temp)
                 .WithAll<SubMeshTag, Parent>()
                 .WithAllRW<StippleAlpha>()
+                .WithAllRW<MaterialMeshInfo>()
+                .WithOptions(EntityQueryOptions.IgnoreComponentEnabledState)
                 .Build(EntityManager);
 
             childCoverage = new NativeParallelHashMap<Entity, ChildCoverage>(1024, Allocator.Persistent);
@@ -60,6 +64,7 @@ namespace IVUnity.ECS
             float lodScale = cfg.LodDistanceScale;
             float camX = focus.Position.x;
             float camZ = focus.Position.z;
+            bool hardSwitch = GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode);
 
             var loadedFilter = new StreamingState { Value = StreamingStateValue.Loaded };
 
@@ -82,6 +87,7 @@ namespace IVUnity.ECS
                     CamX = camX,
                     CamZ = camZ,
                     LodScale = lodScale,
+                    HardSwitch = hardSwitch,
                     LodRefHandle = GetComponentTypeHandle<LodRef>(true),
                     TransformHandle = GetComponentTypeHandle<LocalTransform>(true),
                     DrawDistHandle = GetComponentTypeHandle<DrawDist>(true),
@@ -129,6 +135,10 @@ namespace IVUnity.ECS
                 {
                     ParentHandle = GetComponentTypeHandle<Parent>(true),
                     AlphaHandle = GetComponentTypeHandle<StippleAlpha>(false),
+                    RenderHandle = GetComponentTypeHandle<MaterialMeshInfo>(false),
+                    LodParents = GetComponentLookup<LodRef>(true),
+                    RenderChildren = GetBufferLookup<Child>(true),
+                    HardSwitch = hardSwitch,
                     FadingMap = fadingMap,
                 }.ScheduleParallel(subMeshQuery, dep);
             }
@@ -144,6 +154,7 @@ namespace IVUnity.ECS
         struct CountChildrenJob : IJobChunk
         {
             public float CamX, CamZ, LodScale;
+            public bool HardSwitch;
 
             [ReadOnly] public ComponentTypeHandle<LodRef> LodRefHandle;
             [ReadOnly] public ComponentTypeHandle<LocalTransform> TransformHandle;
@@ -169,13 +180,12 @@ namespace IVUnity.ECS
                     BoundRadius bound = hasBounds ? bounds[i] : default;
                     float range = drawDists[i].Value * LodScale + bound.Value;
                     float distSq = bound.DistanceSquared(transforms[i].Position, CamX, CamZ);
-                    // The child's edge fade stays opaque through the first 3/4 of FadeZone.
-                    // Bring the fallback back during that interval, before any HD pixels disappear.
-                    const float overlap = FadeZone * 0.75f;
+                    // Match the hard visibility cutoff in HDRP. URP starts blending earlier.
+                    float overlap = FadeZone * (HardSwitch ? 0.875f : 0.75f);
                     float end = range + overlap;
-                    if (distSq >= end * end) continue;
+                    if (HardSwitch ? distSq > end * end : distSq >= end * end) continue;
 
-                    float parentAlpha = distSq <= range * range ? 0f : (math.sqrt(distSq) - range) / overlap;
+                    float parentAlpha = HardSwitch || distSq <= range * range ? 0f : (math.sqrt(distSq) - range) / overlap;
                     Coverage.TryGetValue(lod, out var covered);
                     covered.Count++;
                     covered.ParentAlpha = math.max(covered.ParentAlpha, parentAlpha);
@@ -261,6 +271,10 @@ namespace IVUnity.ECS
         {
             [ReadOnly] public ComponentTypeHandle<Parent> ParentHandle;
             public ComponentTypeHandle<StippleAlpha> AlphaHandle;
+            public ComponentTypeHandle<MaterialMeshInfo> RenderHandle;
+            [ReadOnly] public ComponentLookup<LodRef> LodParents;
+            [ReadOnly] public BufferLookup<Child> RenderChildren;
+            public bool HardSwitch;
             [ReadOnly] public NativeParallelHashMap<Entity, float> FadingMap;
 
             public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex,
@@ -271,18 +285,30 @@ namespace IVUnity.ECS
 
                 for (int i = 0; i < chunk.Count; i++)
                 {
-                    if (FadingMap.TryGetValue(parents[i].Value, out float a))
+                    Entity root = parents[i].Value;
+                    float alpha = FadingMap.TryGetValue(root, out float fade) ? fade : 1f;
+                    // HDRP Lit does not sample the GTA URP stipple property. Use matching
+                    // hard visibility for both rasterization and the DXR map query.
+                    if (HardSwitch)
                     {
-                        // Parent is fading — write the fade value
-                        if (alphas[i].Value != a)
-                            alphas[i] = new StippleAlpha { Value = a };
+                        bool visible = alpha >= 0.5f;
+                        // A compound LOD can cover several HD roots. While its fallback is
+                        // needed, suppress every descendant it covers, including loaded siblings.
+                        Entity ancestor = root;
+                        for (int level = 0; visible && level < MaxLodAncestorDepth &&
+                             LodParents.TryGetComponent(ancestor, out var link); level++)
+                        {
+                            ancestor = link.LodEntity;
+                            if (ancestor == root || ancestor == Entity.Null) break;
+                            if (RenderChildren.HasBuffer(ancestor) &&
+                                (!FadingMap.TryGetValue(ancestor, out var ancestorFade) || ancestorFade >= 0.5f))
+                                visible = false;
+                        }
+                        if (chunk.IsComponentEnabled(ref RenderHandle, i) != visible)
+                            chunk.SetComponentEnabled(ref RenderHandle, i, visible);
                     }
-                    else
-                    {
-                        // Parent not fading — should be fully visible
-                        if (alphas[i].Value != 1.0f)
-                            alphas[i] = new StippleAlpha { Value = 1.0f };
-                    }
+                    if (alphas[i].Value != alpha)
+                        alphas[i] = new StippleAlpha { Value = alpha };
                 }
             }
         }
