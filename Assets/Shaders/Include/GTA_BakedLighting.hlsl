@@ -9,7 +9,12 @@ TEXTURE2D_ARRAY(_GTA_BakeIds);
 TEXTURE2D_ARRAY(_GTA_BakeFine);
 TEXTURE2D_ARRAY(_GTA_BakeProbes);
 SAMPLER(sampler_GTA_BakeProbes);
+TEXTURE2D_ARRAY(_GTA_RayGiProbes);
+SAMPLER(sampler_GTA_RayGiProbes);
+float _GTA_RayGiEnabled;
+float3 _GTA_RayGiSunColor;
 float _GTA_BakeEnabled;
+float _GTA_FunlandOnly;
 float4 _GTA_BakeSun, _GTA_BakeFocus;
 float4 _GTA_BakeTiles[9];
 
@@ -112,30 +117,24 @@ half GTA_StaticSun(float2 uv,int slot,float receiver,float footprint)
     return lerp(GTA_CoarseSun(uv,slot,receiver),visibility,fineWeight);
 }
 
-half GTA_RealtimeShadowFade(float3 positionWS)
-{
-    #if defined(MAIN_LIGHT_CALCULATE_SHADOWS)
-        if (GetMainLightShadowParams().x > 0)
-        {
-            #if defined(_MAIN_LIGHT_SHADOWS_CASCADE)
-                if (ComputeCascadeIndex(positionWS) >= 4) return 1;
-            #endif
-            return GetMainLightShadowFade(positionWS);
-        }
-    #endif
-    return 1;
-}
-
 float2 GTA_ProbeUV(float2 local, float layer)
 {
     return float2(local.x, local.y + layer*33.0) / float2(33.0, 825.0);
 }
 
-// Sky irradiance, solar bounce, sun visibility, and resident probe weight.
-half4 GTA_BakedLight(float3 positionWS, float3 normalWS, half3 sunDirection, half realtimeShadow, bool useRealtime)
+float GTA_ProbeLayer(float height)
 {
-    half4 neutral = half4(1,0,realtimeShadow,0);
-    UNITY_BRANCH if (_GTA_BakeEnabled < 0.5) return neutral;
+    float y = clamp(height,-16.0,480.0);
+    if (y <= 48.0) return (y+16.0)*0.25;
+    float k = floor((sqrt(1.0+(2.0/3.0)*(y-48.0))-1.0)*0.5);
+    return 16.0+k+(y-48.0-6.0*k*(k+1.0))/(12.0*(k+1.0));
+}
+
+// Sky irradiance, solar bounce, sun visibility, and resident probe weight.
+half4 GTA_BakedLight(float3 positionWS, float3 normalWS, half3 sunDirection, half realtimeShadow)
+{
+    UNITY_BRANCH if (_GTA_BakeEnabled < 0.5) return half4(1,0,realtimeShadow,0);
+    half4 neutral = half4(1,0,1,0);
     float3 p = positionWS + normalWS*0.04;
     float2 projected = p.xz - p.y * (_GTA_BakeSun.xz / _GTA_BakeSun.y);
     float footprint = max(length(ddx(projected)),length(ddy(projected)));
@@ -150,17 +149,13 @@ half4 GTA_BakedLight(float3 positionWS, float3 normalWS, half3 sunDirection, hal
 
     float2 uv = frac(projected/256.0);
     float sunMatch = smoothstep(0.997,0.9998,dot((float3)sunDirection,_GTA_BakeSun.xyz));
-    half solarWeight = weight*sunMatch*(useRealtime ? GTA_RealtimeShadowFade(positionWS) : 1);
-    half visibility = realtimeShadow;
+    half solarWeight = weight*sunMatch;
+    half visibility = 1;
+    UNITY_BRANCH if (_GTA_RayGiEnabled > 0.5)
+        return half4(0,0,GTA_StaticSun(uv,slot,p.y+0.12,footprint),weight);
     UNITY_BRANCH if (solarWeight > 0)
-        visibility = lerp(realtimeShadow,GTA_StaticSun(uv,slot,p.y+0.12,footprint),solarWeight);
-    float y = clamp(p.y,-16.0,480.0);
-    float layer = (y+16.0)*0.25;
-    if (y > 48.0)
-    {
-        float k = floor((sqrt(1.0+(2.0/3.0)*(y-48.0))-1.0)*0.5);
-        layer = 16.0+k+(y-48.0-6.0*k*(k+1.0))/(12.0*(k+1.0));
-    }
+        visibility = lerp(1,GTA_StaticSun(uv,slot,p.y+0.12,footprint),solarWeight);
+    float layer = GTA_ProbeLayer(p.y);
     float2 probe = uv*32.0+0.5;
     half2 a = SAMPLE_TEXTURE2D_ARRAY_LOD(_GTA_BakeProbes,sampler_GTA_BakeProbes,GTA_ProbeUV(probe,floor(layer)),slot,0).rg;
     half2 b = SAMPLE_TEXTURE2D_ARRAY_LOD(_GTA_BakeProbes,sampler_GTA_BakeProbes,GTA_ProbeUV(probe,min(24.0,floor(layer)+1)),slot,0).rg;
@@ -170,12 +165,51 @@ half4 GTA_BakedLight(float3 positionWS, float3 normalWS, half3 sunDirection, hal
 
 half4 GTA_BakedLight(float3 positionWS, float3 normalWS, half3 sunDirection)
 {
-    return GTA_BakedLight(positionWS,normalWS,sunDirection,1.0h,false);
+    return GTA_BakedLight(positionWS,normalWS,sunDirection,1.0h);
 }
 
 half3 GTA_BakedAmbient(half3 original, half3 skyAmbient, half3 sunColor, half4 baked)
 {
+    if (_GTA_RayGiEnabled > 0.5) return original;
     half3 sky = max(skyAmbient,0.20h) * lerp(0.45h,1.0h,sqrt(saturate(baked.x)));
     return lerp(original,sky + sunColor*baked.y,baked.w);
+}
+// The GI atlas stores six cosine-weighted RGB lobes per probe.
+half3 GTA_RayGiAxis(float2 probe, float layer, float axis, int slot)
+{
+    float row = 17.0*(axis*25.0+floor(layer));
+    float2 a = (probe + float2(0,row)) / float2(17,2550);
+    float2 b = a + float2(0, layer < 24 ? 17.0/2550.0 : 0);
+    half3 lo = SAMPLE_TEXTURE2D_ARRAY_LOD(_GTA_RayGiProbes,sampler_GTA_RayGiProbes,a,slot,0).rgb;
+    half3 hi = SAMPLE_TEXTURE2D_ARRAY_LOD(_GTA_RayGiProbes,sampler_GTA_RayGiProbes,b,slot,0).rgb;
+    return 2.0h*lerp(lo,hi,frac(layer));
+}
+
+half GTA_RealtimeSunWeight(half4 baked)
+{
+    return _GTA_RayGiEnabled > 0.5 ? 1-baked.w : 1;
+}
+
+void GTA_ApplyRayGi(float3 positionWS, float3 normalWS, half4 baked, inout half3 ambient, inout half3 direct)
+{
+    UNITY_BRANCH if (_GTA_RayGiEnabled < 0.5 || baked.w <= 0) return;
+    float3 p = positionWS + normalWS*0.04;
+    float2 q = p.xz - p.y * (_GTA_BakeSun.xz / _GTA_BakeSun.y);
+    float2 tile = floor(q/256.0);
+    int2 index = (int2)(tile - 3.0*floor(tile/3.0));
+    int slot = index.x + 3*index.y;
+    float2 probe = frac(q/256.0)*16.0 + 0.5;
+    float layer = GTA_ProbeLayer(p.y);
+    half3 weights = normalWS*normalWS;
+    half3 indirect = GTA_RayGiAxis(probe,layer,normalWS.x < 0 ? 1 : 0,slot)*weights.x
+                   + GTA_RayGiAxis(probe,layer,normalWS.y < 0 ? 3 : 2,slot)*weights.y
+                   + GTA_RayGiAxis(probe,layer,normalWS.z < 0 ? 5 : 4,slot)*weights.z;
+    // Sparse probes can miss outdoor skylight beneath small overhangs. Retain
+    // a neutral minimum fill while preserving the baked RGB bounce differences.
+    indirect = 0.15h + indirect * 1.35h;
+    half wrapped = saturate(dot(normalWS,_GTA_BakeSun.xyz)*0.5h+0.5h);
+    half3 sun = _GTA_RayGiSunColor * (wrapped*wrapped) * baked.z;
+    ambient = lerp(ambient,indirect,baked.w);
+    direct = lerp(direct,sun,baked.w);
 }
 #endif

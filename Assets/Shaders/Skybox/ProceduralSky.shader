@@ -4,6 +4,8 @@ Shader "Skybox/ProceduralSky"
     {
         [Header(Atmosphere)]
         _SunIntensity      ("Sun Intensity",        Range(1, 40))       = 20
+        [HideInInspector] _BakedSunDirection ("Baked Sun Direction", Vector) = (0,0,0,0)
+        [HideInInspector] _BakeSkyRadiance ("Bake Sky Radiance", Float) = 0
         _AtmoDensity       ("Atmosphere Density",   Range(0.5, 3.0))    = 1.0
         _MieStrength       ("Mie (Haze)",           Range(0.001, 0.05)) = 0.021
         _MieAnisotropy     ("Mie Anisotropy",       Range(0.0, 0.99))   = 0.76
@@ -62,6 +64,8 @@ Shader "Skybox/ProceduralSky"
             #include "SkyboxStars.hlsl"
             #include "SkyboxMoon.hlsl"
             #include "SkyboxClouds.hlsl"
+            float4 _BakedSunDirection;
+            float _BakeSkyRadiance;
 
             struct Attributes
             {
@@ -85,8 +89,10 @@ Shader "Skybox/ProceduralSky"
             half4 frag(Varyings IN) : SV_Target
             {
                 float3 viewDir = normalize(IN.viewDir);
-                float3 sunDir  = normalize(_MainLightPosition.xyz);
+                float3 sunDir  = normalize(_BakedSunDirection.w > 0 ? _BakedSunDirection.xyz : _MainLightPosition.xyz);
                 float sunAltitude = sunDir.y;
+                bool bakeSky = _BakeSkyRadiance > 0.5;
+                float skyTime = bakeSky ? 0.0 : _Time.y;
 
                 AtmosphereResult atmo = ComputeFullAtmosphere(viewDir, sunDir,
                     _SunIntensity, _AtmoDensity, _MieStrength,
@@ -102,7 +108,7 @@ Shader "Skybox/ProceduralSky"
                     float3 moonDirNorm = normalize(-sunDir);
 
                     float3 stars = ComputeStars(viewDir, sunAltitude,
-                        _StarDensity, _StarBrightness, _TwinkleSpeed, _Time.y);
+                        _StarDensity, _StarBrightness, _TwinkleSpeed, skyTime);
                     stars *= 1.0 - MoonMask(viewDir, moonDirNorm, _MoonSize);
                     skyColor += stars * skyFade;
 
@@ -116,20 +122,22 @@ Shader "Skybox/ProceduralSky"
                 {
                     float4 clouds = ComputeClouds(viewDir, sunDir, sunAltitude,
                         _CloudHeight, _CloudCoverage, _CloudSpeed, _CloudEdge,
-                        _CloudScale, _Time.y);
+                        _CloudScale, skyTime);
                     skyColor = lerp(skyColor, clouds.rgb, clouds.a);
                 }
 
                 // Sun disc.
-                if (skyFade > 0.001)
+                if (!bakeSky && skyFade > 0.001)
                 {
                     float3 sunDisc = ComputeSunDisc(viewDir, sunDir,
                         _SunDiscSize, _SunGlowIntensity);
                     skyColor += sunDisc * skyFade;
                 }
 
-                // ACES filmic tonemap — proper S-curve with toe/shoulder.
                 skyColor *= _Exposure;
+                if (bakeSky) return half4(skyColor, 1.0);
+
+                // ACES filmic tonemap for the visible sky.
                 skyColor = (skyColor * (2.51 * skyColor + 0.03))
                          / (skyColor * (2.43 * skyColor + 0.59) + 0.14);
 

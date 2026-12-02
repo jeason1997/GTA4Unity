@@ -18,6 +18,7 @@ namespace IVUnity.ECS
         public int renderPercent = 100;
         public bool fsr = true;
         public int shadows = 2;
+        public int lightingMode = -1;
         public bool bakedLighting;
         public EdgeSmoothing antiAliasing = EdgeSmoothing.SMAAWithMSAA4;
         public int lodPercent = 100;
@@ -32,6 +33,10 @@ namespace IVUnity.ECS
             windowWidth = Mathf.Clamp(windowWidth, 640, 7680);
             renderPercent = renderPercent > LastScaledPercent ? 100 : Mathf.Max(renderPercent, MinRenderPercent);
             shadows = Mathf.Clamp(shadows, 0, 2);
+            if (lightingMode < 0) lightingMode = bakedLighting ? 1 : 0;
+            lightingMode = Mathf.Clamp(lightingMode, 0, 4);
+            if (!GameSettings.HardwareLightingPlatform && GameSettings.IsHardwareLighting(lightingMode))
+                lightingMode = 0;
             antiAliasing = (EdgeSmoothing)Mathf.Clamp((int)antiAliasing, 0, (int)EdgeSmoothing.SMAAWithMSAA4);
             lodPercent = Mathf.Clamp(lodPercent, 50, 150);
             if (frameRate != -1) frameRate = Mathf.Clamp(frameRate, 30, 120);
@@ -61,6 +66,27 @@ namespace IVUnity.ECS
 
     public static class GameSettings
     {
+        public const int RealtimeRayTracing = 3;
+        public const int PathTracing = 4;
+        public static bool IsHardwareLighting(int mode) => mode is RealtimeRayTracing or PathTracing;
+        public static bool HardwareLightingPlatform
+        {
+            get
+            {
+#if UNITY_EDITOR_WIN
+                return UnityEditor.EditorUserBuildSettings.activeBuildTarget is
+                    UnityEditor.BuildTarget.StandaloneWindows or UnityEditor.BuildTarget.StandaloneWindows64;
+#elif UNITY_STANDALONE_WIN
+                return true;
+#else
+                return false;
+#endif
+            }
+        }
+        public static int StartupLightingMode { get; private set; }
+        public static bool LightingRestartRequired => Current != null &&
+            IsHardwareLighting(Current.lightingMode) != IsHardwareLighting(StartupLightingMode);
+        public static int ActiveLightingMode => LightingRestartRequired ? StartupLightingMode : Current?.lightingMode ?? 0;
         public static PlatformProfile Profile { get; private set; }
         public static DisplayOptions Current { get; private set; }
         public static event Action Changed;
@@ -74,6 +100,7 @@ namespace IVUnity.ECS
             Current = null;
             Changed = null;
             pendingSave = false;
+            StartupLightingMode = 0;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -85,7 +112,12 @@ namespace IVUnity.ECS
             if (asset == null) throw new InvalidOperationException("Missing default settings profile.");
             Profile = JsonUtility.FromJson<PlatformProfile>(asset.text);
             saveKey = "IVUnity.Display.v1." + asset.name;
+#if UNITY_EDITOR
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-gta4LightingAuditProfile") >= 0)
+                saveKey += ".LightingAudit";
+#endif
             LoadOptions();
+            StartupLightingMode = Current.lightingMode;
         }
 
         private static void LoadOptions()
@@ -93,7 +125,13 @@ namespace IVUnity.ECS
             Current = JsonUtility.FromJson<DisplayOptions>(JsonUtility.ToJson(Profile.display));
             if (PlayerPrefs.HasKey(saveKey))
             {
-                try { JsonUtility.FromJsonOverwrite(PlayerPrefs.GetString(saveKey), Current); }
+                try
+                {
+                    // Legacy saves did not specify a mode. Keep their legacy bool
+                    // authoritative even when the platform profile specifies a mode.
+                    Current.lightingMode = -1;
+                    JsonUtility.FromJsonOverwrite(PlayerPrefs.GetString(saveKey), Current);
+                }
                 catch (ArgumentException)
                 {
                     Debug.LogWarning("[Settings] Invalid saved display settings; using platform defaults.");

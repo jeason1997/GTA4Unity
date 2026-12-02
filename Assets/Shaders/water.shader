@@ -192,11 +192,13 @@ Shader "GTA IV/water"
                 half3 baseColor = lerp(_ShallowColor.rgb, _WaterColor.rgb, depthFade);
                 float horizonT = saturate((dist - 60.0) / 200.0);
                 baseColor = lerp(baseColor, _HorizonColor.rgb, horizonT * horizonT);
+                UNITY_BRANCH if (_GTA_FunlandOnly > 0.5)
+                    return half4(GTA_ApplyFog(baseColor, i.fogFactor), max(depthFade, 0.75));
 
                 // Lighting: split ambient/direct so shadows stay colored
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 Light mainLight = GetMainLight(shadowCoord);
-                half4 baked = GTA_BakedLight(i.positionWS,normalWS,mainLight.direction,mainLight.shadowAttenuation,true);
+                half4 baked = GTA_BakedLight(i.positionWS,normalWS,mainLight.direction,mainLight.shadowAttenuation);
                 half shadow = baked.z;
 
                 // Ambient: sky overhead tints water in shadow — push color in shadow
@@ -208,22 +210,23 @@ Shader "GTA IV/water"
                 // Direct: sun contribution, killed by shadow
                 float diffuse = saturate(dot(normalWS, mainLight.direction) * 0.4 + 0.6);
                 half3 direct = mainLight.color * diffuse * shadow;
+                GTA_ApplyRayGi(i.positionWS,normalWS,baked,ambient,direct);
 
                 baseColor *= (ambient + direct) * _ColorBoost;
 
                 // Sky reflection via fresnel — shadow darkens reflection slightly
-                half3 sky = lerp(_HorizonColor.rgb * 0.9, mainLight.color * 0.3 + half3(0.4, 0.5, 0.6), 0.4);
+                half3 sky = lerp(_HorizonColor.rgb * 0.9, lerp(_GTA_RayGiSunColor, mainLight.color, GTA_RealtimeSunWeight(baked)) * 0.3 + half3(0.4, 0.5, 0.6), 0.4);
                 sky *= lerp(0.6, 1.0, shadow);
                 half3 color = lerp(baseColor, sky, fresnel * _ReflectStrength);
 
                 // Sun specular
                 float3 halfDir = normalize(mainLight.direction + V);
                 float spec = pow(saturate(dot(normalWS, halfDir)), _SpecPower) * _SpecIntensity;
-                color += spec * mainLight.color * shadow;
+                color += spec * mainLight.color * shadow * GTA_RealtimeSunWeight(baked);
 
                 // SSS — warm backscatter when looking toward the sun through water
                 float sss = pow(saturate(dot(V, -mainLight.direction)), 5.0) * 0.12;
-                color += sss * _ShallowColor.rgb * mainLight.color * lerp(1.0h,shadow,baked.w);
+                color += sss * _ShallowColor.rgb * mainLight.color * lerp(1.0h,shadow,baked.w) * GTA_RealtimeSunWeight(baked);
 
                 // Additional lights
                 #ifdef _ADDITIONAL_LIGHTS

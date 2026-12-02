@@ -23,7 +23,12 @@ public static class Gta4BakeLighting
     private static readonly QueryParameters Queries = new QueryParameters(1 << 31, false, QueryTriggerInteraction.Ignore, true);
 
     [MenuItem("Tools/GTA IV/Bake Map Lighting")]
-    public static async void Bake()
+    public static void Bake() => RunBake(false);
+
+    [MenuItem("Tools/GTA IV/Bake Ray-Traced GI")]
+    public static void BakeRayTracedGi() => RunBake(true);
+
+    private static async void RunBake(bool rayTracedGi)
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Bake map lighting in Edit Mode.");
         EditorApplication.LockReloadAssemblies();
@@ -37,7 +42,8 @@ public static class Gta4BakeLighting
             var loader = new GTADatLoader(root, fs);
             await loader.LoadGameFiles(() => {}, packed: true);
             MaterialResolver.Configure(loader);
-            BakeMap(loader);
+            if (rayTracedGi) Gta4RayTracedGiBake.Bake(loader, ReadSun(out var color), color);
+            else BakeMap(loader);
         }
         catch (Exception e) { Debug.LogException(e); exitCode = 1; }
         finally
@@ -50,7 +56,7 @@ public static class Gta4BakeLighting
 
     private static void BakeMap(GTADatLoader loader)
     {
-        Vector3 sun = ReadSunDirection();
+        Vector3 sun = ReadSun(out _);
         string library = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Library");
         string staging = Directory.CreateDirectory(Path.Combine(library, "MapLighting-" + Guid.NewGuid().ToString("N"))).FullName;
         var scene = EditorSceneManager.NewPreviewScene();
@@ -117,7 +123,7 @@ public static class Gta4BakeLighting
         }
     }
 
-    private static Vector3 ReadSunDirection()
+    private static Vector3 ReadSun(out Color color)
     {
         Scene map = SceneManager.GetSceneByPath(MapScene);
         bool opened = !map.isLoaded;
@@ -126,6 +132,7 @@ public static class Gta4BakeLighting
         {
             var light = map.GetRootGameObjects().SelectMany(o => o.GetComponentsInChildren<Light>())
                 .First(l => l.type == LightType.Directional && l.enabled);
+            color = (QualitySettings.activeColorSpace == ColorSpace.Linear ? light.color.linear : light.color) * light.intensity;
             Vector3 sun = -light.transform.forward;
             if (sun.y < 0.1f) throw new InvalidDataException("Map lighting needs a directional light above the horizon.");
             return sun;

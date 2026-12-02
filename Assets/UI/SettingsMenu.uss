@@ -52,13 +52,7 @@
     border-bottom-width: 1px; border-bottom-color: rgb(48,54,58);
 }
 .settings-row Label { color: rgb(239,238,232); }
-#settings-baked-lighting { margin: 0; }
-#settings-baked-lighting .unity-base-field__label { flex-grow: 1; min-width: 0; margin: 0; }
-#settings-baked-lighting .unity-base-field__input {
-    flex-grow: 0; min-width: 80px; min-height: 44px; padding: 0 10px;
-    justify-content: center; align-items: center; background-color: rgb(49,54,58); border-radius: 6px;
-}
-#settings-baked-lighting:checked .unity-toggle__text { color: rgb(243,183,101); }
+#settings-lighting-mode .settings-value { white-space: normal; font-size: 14px; }
 .settings-range { align-items: stretch; flex-direction: column; padding-top: 6px; }
 .settings-range-heading { flex-direction: row; align-items: center; justify-content: space-between; }
 .settings-range-heading .settings-reading { color: rgb(243,183,101); }

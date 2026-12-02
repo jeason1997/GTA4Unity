@@ -54,6 +54,7 @@ Shader "GTA IV/gta_glass_reflect"
                 UNITY_SETUP_INSTANCE_ID(i);
                 GTA_StippleClip(i.positionCS.xy, _StippleAlpha);
                 half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv);
+                UNITY_BRANCH if (_GTA_FunlandOnly > 0.5) return half4(GTA_ApplyFog(tex.rgb, i.fogFactor), tex.a);
                 half reflMask = SAMPLE_TEXTURE2D(_SpecTex, sampler_SpecTex, i.uv).r;
 
                 float3 N = normalize(i.normalWS);
@@ -63,13 +64,14 @@ Shader "GTA IV/gta_glass_reflect"
 
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 Light mainLight = GetMainLight(shadowCoord);
-                half4 baked = GTA_BakedLight(i.positionWS,N,mainLight.direction,mainLight.shadowAttenuation,true);
+                half4 baked = GTA_BakedLight(i.positionWS,N,mainLight.direction,mainLight.shadowAttenuation);
                 half shadow = baked.z;
 
                 half3 sky = max(SampleSH(N), 0.03);
                 half3 ambient = GTA_BakedAmbient(sky*lerp(0.5h,1.0h,shadow),sky,mainLight.color,baked);
                 half NdotL = dot(N, mainLight.direction) * 0.5 + 0.5;
                 half3 direct = mainLight.color * (NdotL * NdotL) * shadow;
+                GTA_ApplyRayGi(i.positionWS,N,baked,ambient,direct);
                 half3 lit = tex.rgb * (ambient + direct);
 
                 float3 reflDir = reflect(-V, N);
@@ -80,7 +82,7 @@ Shader "GTA IV/gta_glass_reflect"
                 half3 color = lerp(lit, envColor, reflAmount);
 
                 float3 H = normalize(mainLight.direction + V);
-                color += pow(saturate(dot(N, H)), 512.0) * 2.0 * mainLight.color * shadow;
+                color += pow(saturate(dot(N, H)), 512.0) * 2.0 * mainLight.color * shadow * GTA_RealtimeSunWeight(baked);
 
                 #ifdef _ADDITIONAL_LIGHTS
                     uint count = GetAdditionalLightsCount();

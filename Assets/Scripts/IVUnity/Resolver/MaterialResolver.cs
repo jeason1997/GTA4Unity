@@ -51,7 +51,13 @@ namespace IVUnity.Resolver
                 if (cache.TryGetValue(key, out var existing) && existing != null) return existing;
 
                 var shader = ResolveShader(shaderName);
-                var mat = new Material(shader);
+                var mat = BuildHardwareMaterial(shader, mainTex, normalTex);
+                if (mat != null)
+                {
+                    cache[key] = mat;
+                    return mat;
+                }
+                mat = new Material(shader);
                 mat.enableInstancing = true;
                 if (mainTex     != null) mat.SetTexture("_MainTex", mainTex);
                 if (normalTex   != null) mat.SetTexture("_BumpMap", normalTex);
@@ -75,7 +81,13 @@ namespace IVUnity.Resolver
                 if (cache.TryGetValue(key, out var existing) && existing != null) return existing;
 
                 var shader = ResolveShader(shaderName);
-                var mat = new Material(shader);
+                var mat = BuildHardwareMaterial(shader, layers != null && layers.Length > 0 ? layers[0] : null, null);
+                if (mat != null)
+                {
+                    cache[key] = mat;
+                    return mat;
+                }
+                mat = new Material(shader);
                 mat.enableInstancing = true;
                 if (layers != null)
                 {
@@ -90,6 +102,34 @@ namespace IVUnity.Resolver
         }
 
         public static int CachedMaterialCount { get { lock (cacheLock) return cache.Count; } }
+
+        private static Material BuildHardwareMaterial(Shader source, Texture2D albedo, Texture2D normal)
+        {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is
+                not UnityEngine.Rendering.HighDefinition.HDRenderPipelineAsset)
+                return null;
+            var template = Resources.Load<Material>("PcLighting/MapLit");
+            if (template == null)
+                throw new InvalidOperationException("The map HDRP material is missing.");
+            var material = new Material(template) { enableInstancing = true };
+            material.SetTexture("_BaseColorMap", albedo);
+            material.SetTexture("_NormalMap", normal);
+            string name = source.name;
+            bool transparent = name.Contains("glass", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("decal", StringComparison.OrdinalIgnoreCase);
+            if (transparent)
+                material.SetFloat("_SurfaceType", 1);
+            else if (name.EndsWith("/gta_default", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("cutout", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("alpha", StringComparison.OrdinalIgnoreCase))
+                material.SetFloat("_AlphaCutoffEnable", 1);
+            UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(material);
+            return material;
+#else
+            return null;
+#endif
+        }
 
         private static readonly Dictionary<string, Shader> shaderCache = new Dictionary<string, Shader>();
         private static Shader fallbackShader;

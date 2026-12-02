@@ -60,7 +60,8 @@ internal sealed class Gta4VisualShadowBake : IDisposable
         geometry = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 16, FileOptions.DeleteOnClose);
     }
 
-    public void Rasterize(GTADatLoader loader)
+    public void Rasterize(GTADatLoader loader, Action<FlatSubMesh, List<float4x4>, float> collectGi = null,
+        Bounds? placementBounds = null)
     {
         var catalog = new ModelCatalog();
         var placements = new Dictionary<uint, List<float4x4>>();
@@ -77,6 +78,7 @@ internal sealed class Gta4VisualShadowBake : IDisposable
                 uint hash = em.GetComponentData<ModelRef>(e).ModelHash;
                 var matrix = em.GetComponentData<LocalTransform>(e).ToMatrix();
                 if (em.HasComponent<PostTransformMatrix>(e)) matrix = math.mul(matrix, em.GetComponentData<PostTransformMatrix>(e).Value);
+                if (placementBounds.HasValue && !placementBounds.Value.Contains((Vector3)matrix.c3.xyz)) continue;
                 if (!placements.TryGetValue(hash, out var instances)) placements.Add(hash, instances = new());
                 instances.Add(matrix);
             }
@@ -94,7 +96,7 @@ internal sealed class Gta4VisualShadowBake : IDisposable
                 if (model.Failed) { if (++missing <= 6) Debug.LogWarning($"[VisualShadow] {entry.ModelFileName}: {model.FailureReason}"); continue; }
                 parts.Clear();
                 ModelFlatten.Flatten(model.ModelFile.GetModel(ModelLoader.GetTextures(model)), parts);
-                foreach (var part in parts) Draw(part, group.Value);
+                foreach (var part in parts) Draw(part, group.Value, collectGi);
             }
             finally
             {
@@ -104,9 +106,12 @@ internal sealed class Gta4VisualShadowBake : IDisposable
             if (!Application.isBatchMode && models % 128 == 0 &&
                 EditorUtility.DisplayCancelableProgressBar("Bake map lighting", $"Shadow meshes: {models}/{placements.Count}", (float)models / placements.Count))
                 throw new OperationCanceledException("Map lighting bake cancelled.");
-            if (models % 2000 == 0) Debug.Log($"[VisualShadow] {models} models, {pages.Count} tiles.");
+            if (models % 2000 == 0) Debug.Log(collectGi == null
+                ? $"[VisualShadow] {models} models, {pages.Count} tiles."
+                : $"[RayGi] Collected {models} visible models.");
         }
         ClearTextures();
+        if (collectGi != null) return;
         if (triangles == 0 || maskedTextures == 0) throw new InvalidDataException($"Empty optical bake: {triangles} triangles, {maskedTextures} alpha masks");
         Debug.Log($"[VisualShadow] {models} HD models, {missing} unresolved models, {triangles:N0} placed shadow triangles, {maskedTextures} alpha masks.");
         foreach (var key in pages.Keys.ToArray())
@@ -123,7 +128,7 @@ internal sealed class Gta4VisualShadowBake : IDisposable
         BakeDetail();
     }
 
-    private void Draw(FlatSubMesh part, List<float4x4> instances)
+    private void Draw(FlatSubMesh part, List<float4x4> instances, Action<FlatSubMesh, List<float4x4>, float> collectGi)
     {
         var mesh = part.Geometry;
         if (mesh?.positions == null || mesh.positions.Length == 0 || mesh.triangleIndices == null || mesh.triangleIndices.Length < 3 || part.Material == null) return;
@@ -138,6 +143,11 @@ internal sealed class Gta4VisualShadowBake : IDisposable
             shaders.Add(name, state);
         }
         if (!state.casts) return;
+        if (collectGi != null)
+        {
+            collectGi(part, instances, state.clip);
+            return;
+        }
         var alpha = state.clip > 0 ? ReadAlpha(part.Material.mainTex) : default;
         using var vertices = new NativeArray<Vector3>(mesh.positions, Allocator.TempJob);
         using var uv = mesh.textureCoordinates?.Length == mesh.positions.Length && alpha.size.x > 0

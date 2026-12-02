@@ -47,12 +47,19 @@ namespace IVUnity.ECS
         private static readonly int MaskId = Shader.PropertyToID("_GTA_BakeMask");
         private static readonly int IdsId = Shader.PropertyToID("_GTA_BakeIds");
         private static readonly int FineId = Shader.PropertyToID("_GTA_BakeFine");
+        private static readonly int GiEnabledId = Shader.PropertyToID("_GTA_RayGiEnabled");
+        private static readonly int GiProbesId = Shader.PropertyToID("_GTA_RayGiProbes");
+        private static readonly int GiSunColorId = Shader.PropertyToID("_GTA_RayGiSunColor");
         private static readonly int ProbesId = Shader.PropertyToID("_GTA_BakeProbes");
         private static readonly Vector2Int[] Neighbours = { Vector2Int.zero, Vector2Int.left, Vector2Int.right,
             Vector2Int.down, Vector2Int.up, new(-1,-1), new(1,-1), new(-1,1), new(1,1) };
         private static LightingBake manifest;
         private static HashSet<Vector2Int> coverage;
-        private static bool checkedManifest;
+        private static bool checkedManifest, checkedGiManifest;
+        private static RayTracedGiBake giManifest;
+        private bool rayGi;
+        private Texture2DArray giProbes;
+        private byte[] giPixels;
         private readonly Vector4[] slots = new Vector4[Slots];
         private readonly HashSet<Vector2Int> failed = new HashSet<Vector2Int>();
         private Texture2DArray depth, mask, probes, ids, fine, fineUpload;
@@ -79,19 +86,51 @@ namespace IVUnity.ECS
             }
         }
 
+        public static bool RayGiAvailable
+        {
+            get
+            {
+                if (checkedGiManifest) return giManifest != null;
+                checkedGiManifest = true;
+                if (!Available || SystemInfo.maxTextureSize < RayTracedGiBake.Height) return false;
+                var asset = Resources.Load<TextAsset>(RayTracedGiBake.Folder + "/index");
+                if (asset == null) return false;
+                var data = JsonUtility.FromJson<RayTracedGiBake>(asset.text);
+                Resources.UnloadAsset(asset);
+                if (data == null || !data.Matches(manifest)) return false;
+                giManifest = data;
+                return true;
+            }
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Reset()
         {
-            checkedManifest = false;
+            checkedManifest = checkedGiManifest = false;
+            giManifest = null;
+            Shader.SetGlobalFloat(GiEnabledId, 0);
             manifest = null;
             coverage = null;
             Shader.SetGlobalFloat(EnabledId, 0);
         }
 
-        public void SetEnabled(bool enabled)
+        public void SetMode(int mode)
         {
-            if (!enabled) { if (depth != null) Dispose(); return; }
-            if (depth != null || !Available) return;
+            bool useGi = mode == 2;
+            bool enabled = useGi ? RayGiAvailable : mode == 1 && Available;
+            if (depth != null && enabled && rayGi == useGi) return;
+            if (depth != null) Dispose();
+            if (!enabled) return;
+            rayGi = useGi;
+            if (rayGi)
+            {
+                giProbes = MakeArray(RayTracedGiBake.Width, RayTracedGiBake.Height, TextureFormat.RGBA32, FilterMode.Bilinear);
+                giPixels = new byte[RayTracedGiBake.TileBytes];
+                Shader.SetGlobalTexture(GiProbesId, giProbes);
+                var c = giManifest.sunColor;
+                Shader.SetGlobalVector(GiSunColorId, new Vector4(c.r, c.g, c.b, 0));
+                Shader.SetGlobalFloat(GiEnabledId, 1);
+            }
             depth = MakeArray(LightingBake.ShadowWidth, LightingBake.ShadowWidth, TextureFormat.RGBA32, FilterMode.Point);
             mask = MakeArray(LightingBake.ShadowWidth, LightingBake.ShadowWidth * 2, TextureFormat.RGBA32, FilterMode.Point);
             probes = MakeArray(LightingBake.ProbeWidth, LightingBake.ProbeWidth * LightingBake.Layers, TextureFormat.RG16, FilterMode.Bilinear);
@@ -181,6 +220,7 @@ namespace IVUnity.ECS
             for (int i = LightingBake.ShadowBytes+LightingBake.ProbeBytes; i < pixels.Length; i += 2)
                 if (pixels[i]+256*pixels[i+1] > count) throw new InvalidDataException("Missing fine shadow pattern");
             int slot = Slot(tile);
+            if (rayGi) UploadGi(tile, slot);
             depth.SetPixelData(pixels, 0, slot);
             mask.SetPixelData(pixels, 0, slot, LightingBake.HeightBytes);
             probes.SetPixelData(pixels, 0, slot, LightingBake.ShadowBytes);
@@ -208,6 +248,26 @@ namespace IVUnity.ECS
             Shader.SetGlobalVectorArray(TilesId, slots);
         }
 
+        private void UploadGi(Vector2Int tile, int slot)
+        {
+            var asset = Resources.Load<TextAsset>(RayTracedGiBake.Folder + "/" + LightingBake.TileName(tile));
+            if (asset == null) throw new InvalidDataException("Missing ray-traced GI tile");
+            try
+            {
+                using var input = new DeflateStream(new MemoryStream(asset.bytes, false), CompressionMode.Decompress);
+                for (int offset = 0; offset < giPixels.Length;)
+                {
+                    int n = input.Read(giPixels, offset, giPixels.Length - offset);
+                    if (n == 0) throw new EndOfStreamException();
+                    offset += n;
+                }
+                if (input.ReadByte() != -1) throw new InvalidDataException("Invalid ray-traced GI tile length");
+                giProbes.SetPixelData(giPixels, 0, slot);
+                giProbes.Apply(false, false);
+            }
+            finally { Resources.UnloadAsset(asset); }
+        }
+
         private void ReleaseIfDisabled(AsyncOperation request)
         {
             if (depth != null || pending != request) return;
@@ -217,6 +277,12 @@ namespace IVUnity.ECS
 
         public void Dispose()
         {
+            Shader.SetGlobalFloat(GiEnabledId, 0);
+            Shader.SetGlobalTexture(GiProbesId, null);
+            UnityEngine.Object.Destroy(giProbes);
+            giProbes = null;
+            giPixels = null;
+            rayGi = false;
             Shader.SetGlobalFloat(EnabledId, 0);
             Shader.SetGlobalTexture(DepthId, null);
             Shader.SetGlobalTexture(MaskId, null);

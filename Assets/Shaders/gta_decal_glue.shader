@@ -39,6 +39,7 @@ Shader "GTA IV/gta_decal_glue"
             #include "Include/GTA_Stipple.hlsl"
 
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
+            TEXTURE2D_X(_FunlandDecalIrradiance);
 
             CBUFFER_START(UnityPerMaterial)
             float _StippleAlpha;
@@ -59,6 +60,13 @@ Shader "GTA IV/gta_decal_glue"
                 GTA_StippleClip(i.positionCS.xy, _StippleAlpha);
                 half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv);
                 half4 diffuse = half4(tex.rgb * i.color.rgb, tex.a * i.color.a);
+                UNITY_BRANCH if (_GTA_FunlandOnly > 0.5)
+                {
+                    float2 uv = GetNormalizedScreenSpaceUV(i.positionCS);
+                    half4 irradiance = SAMPLE_TEXTURE2D_X(_FunlandDecalIrradiance, sampler_PointClamp, uv);
+                    half3 decal = diffuse.rgb * (irradiance.a > 0 ? irradiance.rgb / irradiance.a : 1.0h);
+                    return half4(GTA_ApplyFog(decal, i.fogFactor), diffuse.a);
+                }
                 half3 lit = GTA_LightingWithShadow(diffuse.rgb, normalize(i.normalWS), i.positionWS);
                 lit = GTA_ApplyFog(lit, i.fogFactor);
                 return half4(lit, diffuse.a);

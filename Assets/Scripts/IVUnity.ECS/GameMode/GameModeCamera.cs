@@ -12,6 +12,7 @@ namespace IVUnity.ECS.GameMode
         private World world;
 
         private static readonly int ShadowFill = Shader.PropertyToID("_GTA_ShadowFill");
+        private static readonly int FunlandOnly = Shader.PropertyToID("_GTA_FunlandOnly");
         private RenderPipelineAsset previousPipeline;
         private UniversalRenderPipelineAsset gamePipeline;
         private Camera gameCamera;
@@ -22,6 +23,9 @@ namespace IVUnity.ECS.GameMode
         private int previousFrameRate;
         private AnisotropicFiltering previousFiltering;
         private readonly MapBakedLighting bakedLighting = new MapBakedLighting();
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+        private PcLighting pcLighting;
+#endif
 
         private void OnEnable()
         {
@@ -31,6 +35,10 @@ namespace IVUnity.ECS.GameMode
             previousFrameRate = Application.targetFrameRate;
             previousFiltering = QualitySettings.anisotropicFiltering;
             appliedWidth = 0;
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            if (GameSettings.IsHardwareLighting(GameSettings.StartupLightingMode))
+                pcLighting = new PcLighting(gameCamera);
+#endif
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset current)
             {
                 previousPipeline = QualitySettings.renderPipeline;
@@ -47,7 +55,14 @@ namespace IVUnity.ECS.GameMode
         private void ApplySettings()
         {
             var settings = GameSettings.Current;
-            bakedLighting.SetEnabled(settings.bakedLighting);
+            int lightingMode = GameSettings.ActiveLightingMode;
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            pcLighting?.Apply(lightingMode);
+#endif
+            bakedLighting.SetMode(lightingMode == 1 ? 1 : 0);
+            bool funlandOnly = lightingMode == 2;
+            Shader.SetGlobalFloat(FunlandOnly, funlandOnly ? 1f : 0f);
+            cameraData.renderShadows = lightingMode == 0 && settings.shadows > 0;
             if (GameSettings.Profile.windowed && !Application.isEditor && appliedWidth != settings.windowWidth)
             {
                 Screen.SetResolution(settings.windowWidth, Mathf.RoundToInt(settings.windowWidth * 9f / 16f), FullScreenMode.Windowed);
@@ -61,7 +76,6 @@ namespace IVUnity.ECS.GameMode
             gamePipeline.renderScale = settings.renderPercent / 100f;
             gamePipeline.upscalingFilter = settings.renderPercent < 100 && settings.fsr && FSRUtils.IsSupported()
                 ? UpscalingFilterSelection.FSR : UpscalingFilterSelection.Linear;
-            cameraData.renderShadows = settings.shadows > 0;
             gamePipeline.shadowDistance = settings.shadows == 1 ? fullShadowDistance * 0.5f : fullShadowDistance;
             gamePipeline.mainLightShadowmapResolution = settings.shadows == 1 ? fullShadowResolution / 2 : fullShadowResolution;
 
@@ -80,11 +94,16 @@ namespace IVUnity.ECS.GameMode
 
         private void OnDisable()
         {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            pcLighting?.Dispose();
+            pcLighting = null;
+#endif
             bakedLighting.Dispose();
             GameSettings.Changed -= ApplySettings;
             Application.targetFrameRate = previousFrameRate;
             QualitySettings.anisotropicFiltering = previousFiltering;
             Shader.SetGlobalFloat(ShadowFill, 0f);
+            Shader.SetGlobalFloat(FunlandOnly, 0f);
             if (gamePipeline != null)
             {
                 if (QualitySettings.renderPipeline == gamePipeline)

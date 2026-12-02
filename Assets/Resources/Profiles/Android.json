@@ -1,7 +1,7 @@
 {
   "display": {
     "windowWidth": 1920, "renderPercent": 100, "fsr": true,
-    "shadows": 1, "bakedLighting": false, "antiAliasing": 1, "lodPercent": 65, "anisotropic": true,
+    "shadows": 1, "lightingMode": 0, "antiAliasing": 1, "lodPercent": 65, "anisotropic": true,
     "frameRate": 60, "fieldOfView": 60, "cameraCollision": false, "collisionRadius": 200
   },
   "windowed": false, "externalMap": true, "modelWorkers": 2, "outstandingModels": 4,

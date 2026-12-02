@@ -201,6 +201,7 @@ GTA_Varyings_Shadow GTA_VertexShadow(GTA_Attributes v, float3 lightDir)
 // ---------------------------------------------------------------------------
 half3 GTA_Lighting(half3 albedo, float3 normalWS, float3 positionWS)
 {
+    UNITY_BRANCH if (_GTA_FunlandOnly > 0.5) return albedo;
     Light mainLight = GetMainLight();
     half NdotL = dot(normalWS, mainLight.direction);
     half wrapped = NdotL * 0.5 + 0.5;
@@ -210,6 +211,7 @@ half3 GTA_Lighting(half3 albedo, float3 normalWS, float3 positionWS)
     half3 ambient = GTA_BakedAmbient(sky,sky,mainLight.color,baked);
 
     half3 direct = mainLight.color * (wrapped * wrapped) * baked.z;
+    GTA_ApplyRayGi(positionWS,normalWS,baked,ambient,direct);
 
     float3 viewDir = GetWorldSpaceNormalizeViewDir(positionWS);
     half NdotV = saturate(dot(normalWS, viewDir));
@@ -238,12 +240,13 @@ half _GTA_ShadowFill;
 
 half3 GTA_LightingWithShadow(half3 albedo, float3 normalWS, float3 positionWS)
 {
+    UNITY_BRANCH if (_GTA_FunlandOnly > 0.5) return albedo;
     float4 shadowCoord = TransformWorldToShadowCoord(positionWS);
     Light mainLight = GetMainLight(shadowCoord);
 
     half NdotL = dot(normalWS, mainLight.direction);
     half wrapped = NdotL * 0.5 + 0.5;
-    half4 baked = GTA_BakedLight(positionWS,normalWS,mainLight.direction,mainLight.shadowAttenuation,true);
+    half4 baked = GTA_BakedLight(positionWS,normalWS,mainLight.direction,mainLight.shadowAttenuation);
     half shadow = baked.z;
 
     shadow *= saturate(NdotL * 4.0 + 0.5);
@@ -265,6 +268,7 @@ half3 GTA_LightingWithShadow(half3 albedo, float3 normalWS, float3 positionWS)
     #endif
 
     half3 direct = mainLight.color * (wrapped * wrapped) * shadow;
+    GTA_ApplyRayGi(positionWS,normalWS,baked,ambient,direct);
 
     float3 viewDir = GetWorldSpaceNormalizeViewDir(positionWS);
     half NdotV = saturate(dot(normalWS, viewDir));
@@ -297,7 +301,10 @@ half3 GTA_LightingWithShadow(half3 albedo, float3 normalWS, float3 positionWS)
 half3 GTA_Specular(float3 normalWS, float3 positionWS, float3 lightDir, half3 lightColor,
                    half specMask, float shininess, half shadow)
 {
-    shadow = GTA_BakedLight(positionWS,normalWS,lightDir,shadow,true).z;
+    UNITY_BRANCH if (_GTA_FunlandOnly > 0.5) return 0;
+    half4 baked = GTA_BakedLight(positionWS,normalWS,lightDir,shadow);
+    shadow = baked.z;
+    lightColor *= GTA_RealtimeSunWeight(baked);
     float3 viewDir = GetWorldSpaceNormalizeViewDir(positionWS);
     float3 halfDir = normalize(lightDir + viewDir);
     half NdotH = saturate(dot(normalWS, halfDir));

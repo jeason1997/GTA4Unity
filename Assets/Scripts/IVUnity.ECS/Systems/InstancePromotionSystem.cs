@@ -28,6 +28,9 @@ namespace IVUnity.ECS
         private RenderFilterSettings filterSettings;
         private RenderFilterSettings filterSettingsNoShadow;
         private EntityQuery pendingQuery;
+        private EntityQuery renderedChildren;
+        private EntitiesGraphicsSystem graphics;
+        private readonly FunlandLightingBindings funlandLighting = new();
 
         public void Configure(MeshCache cache)
         {
@@ -37,6 +40,7 @@ namespace IVUnity.ECS
         protected override void OnCreate()
         {
             RequireForUpdate<StreamingConfig>();
+            renderedChildren = GetEntityQuery(typeof(SubMeshTag), typeof(MaterialMeshInfo), typeof(LocalToWorld));
 
             // Component list = exactly what RenderMeshUtility.AddComponents(entity, em, desc, mmi)
             // would add (see com.unity.entities.graphics/.../RenderMeshUtility.cs:143-155), plus
@@ -84,6 +88,8 @@ namespace IVUnity.ECS
         protected override void OnUpdate()
         {
             if (cache == null) return;
+            graphics ??= World.GetExistingSystemManaged<EntitiesGraphicsSystem>();
+            funlandLighting.UpdateMode(EntityManager, graphics, renderedChildren);
 
             var cfg = SystemAPI.GetSingleton<StreamingConfig>();
             int budget = cfg.MaxPromotionsPerFrame;
@@ -132,6 +138,8 @@ namespace IVUnity.ECS
                     });
 
                     EntityManager.SetSharedComponent(child, filter);
+                    if (!isLodOrSlod && funlandLighting.Active)
+                        funlandLighting.Apply(EntityManager, graphics, child);
 
                     #if UNITY_EDITOR
                     EntityManager.AddComponentData(child, new DebugShaderName
@@ -149,5 +157,7 @@ namespace IVUnity.ECS
                 budget--;
             }
         }
+
+        protected override void OnDestroy() => funlandLighting.Release(graphics);
     }
 }

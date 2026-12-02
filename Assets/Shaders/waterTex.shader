@@ -129,6 +129,8 @@ Shader "GTA IV/waterTex"
                 half3 envColor = GlossyEnvironmentReflection(reflDir, 0.0, 1.0);
 
                 half3 baseColor = _WaterColor.rgb * diffuseTex.rgb;
+                UNITY_BRANCH if (_GTA_FunlandOnly > 0.5)
+                    return half4(GTA_ApplyFog(baseColor, i.fogFactor), _WaterColor.a * diffuseTex.a);
                 half3 lit = GTA_LightingWithShadow(baseColor, normalWS, i.positionWS);
 
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);

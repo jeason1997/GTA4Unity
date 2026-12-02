@@ -47,6 +47,7 @@ Shader "GTA IV/gta_glass_emissive"
                 UNITY_SETUP_INSTANCE_ID(i);
                 GTA_StippleClip(i.positionCS.xy, _StippleAlpha);
                 half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv);
+                UNITY_BRANCH if (_GTA_FunlandOnly > 0.5) return half4(GTA_ApplyFog(tex.rgb, i.fogFactor), tex.a);
 
                 float3 N = normalize(i.normalWS);
                 float3 V = GetWorldSpaceNormalizeViewDir(i.positionWS);
@@ -64,7 +65,8 @@ Shader "GTA IV/gta_glass_emissive"
                 // Subtle gloss specular from sun
                 Light mainLight = GetMainLight();
                 float3 H = normalize(mainLight.direction + V);
-                color += pow(saturate(dot(N, H)), 512.0) * 0.8 * mainLight.color * GTA_BakedLight(i.positionWS,N,mainLight.direction).z;
+                half4 baked = GTA_BakedLight(i.positionWS,N,mainLight.direction);
+                color += pow(saturate(dot(N, H)), 512.0) * 0.8 * mainLight.color * baked.z * GTA_RealtimeSunWeight(baked);
 
                 color = GTA_ApplyFog(color, i.fogFactor);
                 float alpha = lerp(tex.a, 1.0, fresnel * 0.5);
