@@ -4,6 +4,11 @@ Shader "GTA IV/gta_emissivenight"
     {
         [HideInInspector] _StippleAlpha ("Stipple Alpha", Float) = 1
         [HideInInspector] _NightFixtureEmission ("Night Fixture Emission", Float) = 1
+        [HideInInspector] _GtaEmissionAlpha ("Emissive Alpha", Float) = 0
+        [HideInInspector] _GtaEmissionStrength ("Emissive Strength", Float) = 1
+        [HideInInspector] _GtaEmissionSrcBlend ("Source Blend", Float) = 1
+        [HideInInspector] _GtaEmissionDstBlend ("Destination Blend", Float) = 0
+        [HideInInspector] _GtaEmissionZWrite ("Depth Write", Float) = 1
         _MainTex ("Diffuse", 2D) = "white" {}
     }
     SubShader
@@ -20,7 +25,8 @@ Shader "GTA IV/gta_emissivenight"
             Name "GTA Forward"
             Tags { "LightMode" = "UniversalForward" }
             Cull Back
-            ZWrite On
+            Blend [_GtaEmissionSrcBlend] [_GtaEmissionDstBlend]
+            ZWrite [_GtaEmissionZWrite]
             ZTest LEqual
 
             HLSLPROGRAM
@@ -37,6 +43,8 @@ Shader "GTA IV/gta_emissivenight"
 
             CBUFFER_START(UnityPerMaterial)
             float _NightFixtureEmission;
+            float _GtaEmissionAlpha;
+            float _GtaEmissionStrength;
             float _StippleAlpha;
             CBUFFER_END
 
@@ -54,11 +62,11 @@ Shader "GTA IV/gta_emissivenight"
                 UNITY_SETUP_INSTANCE_ID(i);
                 GTA_StippleClip(i.positionCS.xy, _StippleAlpha);
                 half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv);
-                clip(tex.a - 0.5);
-                half3 surface = _NightFixtureEmission > 0.5 ? tex.rgb :
+                if (_GtaEmissionAlpha < 0.5) clip(tex.a - 0.5);
+                half3 surface = _NightFixtureEmission > 0.5 ? tex.rgb * (_NightFixtureEmission + _GTA_NightEmissionBoost) * _GtaEmissionStrength :
                     GTA_Lighting(tex.rgb, normalize(i.normalWS), i.positionWS);
                 half3 color = GTA_ApplyFog(surface, i.fogFactor);
-                return half4(color, 1);
+                return half4(color, _GtaEmissionAlpha > 0.5 ? tex.a : 1);
             }
             ENDHLSL
         }
@@ -82,6 +90,8 @@ Shader "GTA IV/gta_emissivenight"
 
             CBUFFER_START(UnityPerMaterial)
             float _NightFixtureEmission;
+            float _GtaEmissionAlpha;
+            float _GtaEmissionStrength;
             float _StippleAlpha;
             CBUFFER_END
 

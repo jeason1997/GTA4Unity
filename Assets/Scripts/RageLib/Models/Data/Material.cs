@@ -26,11 +26,13 @@ namespace RageLib.Models.Data
     public class Material
     {
         public string ShaderName { get; private set; }
+        public string ShaderPreset { get; private set; }
         public Dictionary<uint, MaterialParam> Parameters { get; private set; }
 
         internal Material(ShaderFx info)
         {
             ShaderName = info.ShaderName;
+            ShaderPreset = info.ShaderSPS;
 
             Parameters = new Dictionary<uint, MaterialParam>(info.ShaderParamCount);
             foreach (var data in info.ShaderParams)

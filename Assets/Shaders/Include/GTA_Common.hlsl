@@ -5,6 +5,9 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 #include "GTA_BakedLighting.hlsl"
 
+// Extra night emission for URP source shaders. Zero leaves the authored daytime value.
+float _GTA_NightEmissionBoost;
+
 // ---------------------------------------------------------------------------
 // Vertex input — covers all GTA IV shader variants.
 // ---------------------------------------------------------------------------

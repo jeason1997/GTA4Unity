@@ -110,6 +110,12 @@ namespace IVUnity.ECS.UI
             Choice(displayRows, "帧率上限", new[]{30,60,-1}, () => Options.frameRate, v => Options.frameRate = v, v => v < 0 ? "系统默认" : v + " FPS");
             Choice(worldRows, "模型细节距离", new[]{50,65,80,100,125,150}, () => Options.lodPercent, v => Options.lodPercent = v,
                 v => v switch { 50 => "最近", 65 => "近", 80 => "稍近", 100 => "标准", 125 => "远", 150 => "最远", _ => "自定义" });
+            Range(worldRows, "灯光加载距离", 40, DisplayOptions.MaxMapLightDistance,
+                () => Options.EffectiveMapLightDistance, v => Options.mapLightDistance = v, v => v + " 米",
+                deferApply: true).name = "settings-map-light-distance";
+            Range(worldRows, "动态灯光上限", 8, DisplayOptions.MaxMapLightLimit,
+                () => Options.EffectiveMapLightLimit, v => Options.mapLightLimit = v, v => v + " 盏",
+                deferApply: true).name = "settings-map-light-limit";
             Range(worldRows, "镜头视野", DisplayOptions.MinFieldOfView, DisplayOptions.MaxFieldOfView,
                 () => Options.fieldOfView, v => Options.fieldOfView = v, v => v + "°");
             Choice(worldRows, "自由镜头碰撞", new[]{0,1}, () => Options.cameraCollision ? 1 : 0, v => Options.cameraCollision = v == 1,

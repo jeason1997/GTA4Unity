@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using IVUnity.Resolver; // MaterialResolver
 using Unity.Entities;
 using Unity.Mathematics;
+using Unity.Transforms;
 using Unity.Profiling;
 using Unity.Rendering;           // EntitiesGraphicsSystem
 using UnityEngine;
@@ -22,6 +23,8 @@ namespace IVUnity.ECS
         private static readonly ProfilerMarker RegisterStreamedResources = new("GTA4.RegisterStreamedResources");
         private ModelLoader loader;
         private MeshCache   cache;
+        private Mesh trafficLensMesh;
+        private readonly Dictionary<Color32, Texture2D> trafficLensTextures = new();
         private EntitiesGraphicsSystem graphics;
         private readonly List<FlatSubMesh> flatBuffer = new List<FlatSubMesh>(32);
         // Throttle the noisy upload-failure logs: log full stack trace for the first N
@@ -86,12 +89,17 @@ namespace IVUnity.ECS
                         prepared = flatBuffer;
                     }
 
+                    entry.LightRole = result.LightRole;
                     entry.Lights = ModelLoader.GetLights(result.ModelFile);
                     // Many IDE effects mirror the drawable. Use them only when the drawable has no usable light.
-                    if (entry.Lights == null || !System.Array.Exists(entry.Lights,
-                        light => light.Type is 1 or 2 && (StreamedLight.HasIllumination(light) || StreamedLight.HasCorona(light))))
-                        entry.Lights = result.IdeLights;
-                    entry.StripLights = StreamedLight.FindStrips(prepared, ref entry.Lights);
+                    if ((entry.LightRole == MapLightRole.TrafficSignal && result.IdeLights is { Length: > 0 }) ||
+                        entry.Lights == null || !System.Array.Exists(entry.Lights,
+                            light => light.Type is 1 or 2 && (StreamedLight.HasIllumination(light) || StreamedLight.HasCorona(light))))
+                        entry.Lights = ModelLoader.ResolveIdeLights(result.ModelFile, result.IdeLights);
+                    if (entry.LightRole == MapLightRole.Standard)
+                        entry.StripLights = StreamedLight.FindStrips(prepared, ref entry.Lights);
+                    else
+                        entry.Lights = StreamedLight.DeduplicateFixtureLights(entry.Lights);
                     bool[] nightEmission = null;
                     if (entry.StripLights is { Length: > 0 })
                     {
@@ -126,6 +134,7 @@ namespace IVUnity.ECS
                             // (lookup failed or shader has no texture param) leaves pixels=null,
                             // which renders as the GPU default (white) once GetUnityTexture runs.
                             bool diffuseResolved  = HasRealPixels(f.Material.mainTex);
+
                             bool normalResolved   = HasRealPixels(f.Material.normalTex);
                             bool specularResolved = HasRealPixels(f.Material.specularTex);
 
@@ -158,8 +167,11 @@ namespace IVUnity.ECS
                                 var embedded = diffuseResolved ? f.Material.mainTex.GetUnityTexture() : null;
                                 var normal = normalResolved ? f.Material.normalTex.GetUnityTexture() : null;
                                 var specular = specularResolved && !hardwareMaterials ? f.Material.specularTex.GetUnityTexture() : null;
+                                bool streetLampEmission = entry.LightRole == MapLightRole.StreetLamp &&
+                                    (f.Material.shaderName is "gta_emissive" or "gta_emissivenight" or "gta_emissivestrong");
                                 mat = MaterialResolver.Build(f.Material.shaderName, embedded, normal, specular,
-                                    nightEmission?[i] == true, result.IsTimedObject);
+                                    nightEmission?[i] == true || streetLampEmission, result.IsTimedObject, streetLampEmission,
+                                    f.Material.alphaEmission, f.Material.emissiveMultiplier);
                             }
                         }
 
@@ -187,6 +199,17 @@ namespace IVUnity.ECS
                         };
                     }
 
+                    if (entry.LightRole == MapLightRole.TrafficSignal && entry.Lights is { Length: > 0 })
+                    {
+                        var withSignals = new List<SubMeshRef>(subs);
+                        foreach (var light in entry.Lights)
+                        {
+                            byte color = StreamedLight.GetSignalColor(light.Color);
+                            if (color != 0 && light.Direction.sqrMagnitude > .01f)
+                                withSignals.Add(RegisterTrafficLens(light, color));
+                        }
+                        subs = withSignals.ToArray();
+                    }
                     entry.SubMeshes = subs;
                     // Hand the acquired chain to the cache entry so eviction releases it.
                     // Capturing here (not earlier) means a thrown upload still routes through
@@ -203,6 +226,62 @@ namespace IVUnity.ECS
                     LogFailure(result.Hash, "upload", ex.Message, ex);
                 }
             }
+        }
+
+        private SubMeshRef RegisterTrafficLens(RageLib.Models.Resource.DrawableLight light, byte color)
+        {
+            if (trafficLensMesh == null)
+            {
+                const int sides = 16;
+                var points = new Vector3[sides + 1];
+                var uvs = new Vector2[sides + 1];
+                var normals = new Vector3[sides + 1];
+                var indices = new int[sides * 3];
+                normals[0] = Vector3.forward;
+                for (int i = 0; i < sides; i++)
+                {
+                    float angle = (i * 2f * Mathf.PI) / sides;
+                    points[i + 1] = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f) * .108f;
+                    normals[i + 1] = Vector3.forward;
+                    indices[i * 3] = 0;
+                    indices[i * 3 + 1] = i + 1;
+                    indices[i * 3 + 2] = (i + 1) % sides + 1;
+                }
+                trafficLensMesh = new Mesh { name = "Traffic signal lens" };
+                trafficLensMesh.vertices = points;
+                trafficLensMesh.uv = uvs;
+                trafficLensMesh.normals = normals;
+                trafficLensMesh.triangles = indices;
+            }
+
+            if (!trafficLensTextures.TryGetValue(light.Color, out var texture))
+            {
+                texture = new Texture2D(1, 1, TextureFormat.RGBA32, false) { name = "Traffic signal color" };
+                texture.SetPixel(0, 0, light.Color);
+                texture.Apply(false, true);
+                trafficLensTextures.Add(light.Color, texture);
+            }
+
+            Vector3 normal = RageCoordinates.Position(light.Direction).normalized;
+            Vector3 position = RageCoordinates.Position(light.Position) + .065f * normal;
+            var material = MaterialResolver.Build("gta_emissivestrong", texture, null, null);
+            return new SubMeshRef
+            {
+                MeshId = graphics.RegisterMesh(trafficLensMesh),
+                MaterialId = graphics.RegisterMaterial(material),
+                LocalTransform = LocalTransform.FromPositionRotation(position, Quaternion.LookRotation(normal)),
+                Bounds = new AABB { Center = trafficLensMesh.bounds.center, Extents = trafficLensMesh.bounds.extents },
+                SignalColor = color,
+#if UNITY_EDITOR
+                ShaderName = "Traffic signal lens",
+#endif
+            };
+        }
+
+        protected override void OnDestroy()
+        {
+            if (trafficLensMesh != null) Object.Destroy(trafficLensMesh);
+            foreach (var texture in trafficLensTextures.Values) Object.Destroy(texture);
         }
 
         private static bool HasRealPixels(global::RageUnityTexture rut)

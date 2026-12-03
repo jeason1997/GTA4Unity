@@ -81,7 +81,7 @@ namespace IVUnity.ECS
             }
         }
 
-        private static LocalTransform[] BuildBoneWorldTransforms(SimpleArray<Bone> bones, int count)
+        internal static LocalTransform[] BuildBoneWorldTransforms(SimpleArray<Bone> bones, int count)
         {
             var ragePos = new UnityEngine.Vector3[count];
             var rageRot = new UnityEngine.Quaternion[count];

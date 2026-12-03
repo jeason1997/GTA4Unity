@@ -25,5 +25,6 @@ namespace RageLib.Models.Resource.Shaders
         Texture = 0x2b5170fd,
         SpecularTexture = 0x608799c6,
         NormalTexture = 0x46b7c64f,
+        EmissiveMultiplier = 0x5eebed48,
     }
 }

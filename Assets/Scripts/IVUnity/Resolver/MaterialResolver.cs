@@ -22,31 +22,40 @@ namespace IVUnity.Resolver
         private static readonly Dictionary<MaterialKey, Material> cache =
             new Dictionary<MaterialKey, Material>(MaterialKey.Comparer);
         private static readonly object cacheLock = new object();
-        private static readonly Dictionary<Material, Color> nightMaterials = new();
-        private static readonly Dictionary<Material, Color> emissiveMaterials = new();
+        private static readonly Dictionary<Material, (Color Emission, bool StreetLamp, bool AlphaEmission)> nightMaterials = new();
+        private static readonly Dictionary<Material, (Color Emission, bool AlphaEmission)> emissiveMaterials = new();
         private static bool nightEmissionEnabled;
+        private static bool realtimeRayTracing;
 
-        public static void SetNightEmission(bool enabled)
+        public static void SetNightEmission(bool enabled, bool realtime)
         {
-            if (nightEmissionEnabled == enabled) return;
+            if (nightEmissionEnabled == enabled && realtimeRayTracing == realtime) return;
             nightEmissionEnabled = enabled;
+            realtimeRayTracing = realtime;
             foreach (var entry in nightMaterials)
-                if (entry.Key != null) ApplyNightEmission(entry.Key, entry.Value);
+                if (entry.Key != null) ApplyNightEmission(entry.Key, entry.Value.Emission, entry.Value.StreetLamp, entry.Value.AlphaEmission);
             foreach (var entry in emissiveMaterials)
-                if (entry.Key != null) entry.Key.SetColor("_EmissiveColor", EmissiveColorForTime(entry.Value));
+                if (entry.Key != null) entry.Key.SetColor("_EmissiveColor", EmissiveColorForTime(entry.Value.Emission, entry.Value.AlphaEmission));
         }
 
-        private static Color EmissiveColorForTime(Color authored) =>
-            nightEmissionEnabled ? authored * (authored.maxColorComponent > 1f ? 1.55f : 2.4f) : authored;
+        private static Color EmissiveColorForTime(Color authored, bool alphaEmission)
+        {
+            float nightScale = nightEmissionEnabled ? (authored.maxColorComponent > 1f ? 1.55f : 2.4f) : 1f;
+            // HDRP composites these partially transparent emitters into the realtime camera buffer.
+            float transparencyScale = alphaEmission && realtimeRayTracing ? 4f : 1f;
+            return authored * (nightScale * transparencyScale);
+        }
 
-        private static void ApplyNightEmission(Material material, Color emission)
+        private static void ApplyNightEmission(Material material, Color emission, bool streetLamp, bool alphaEmission)
         {
             if (material.HasProperty("_NightFixtureEmission"))
             {
-                material.SetFloat("_NightFixtureEmission", nightEmissionEnabled ? 1f : 0f);
+                material.SetFloat("_NightFixtureEmission", nightEmissionEnabled ? (streetLamp ? 6f : 1f) : 0f);
                 return;
             }
-            material.SetColor("_EmissiveColor", nightEmissionEnabled ? EmissiveColorForTime(emission) : Color.black);
+            material.SetColor("_EmissiveColor", nightEmissionEnabled
+                ? (streetLamp ? emission * 14f : EmissiveColorForTime(emission, alphaEmission))
+                : Color.black);
             material.SetColor("_BaseColor", nightEmissionEnabled ? new Color(0f, 0f, 0f, 1f) : Color.white);
         }
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
@@ -100,39 +109,60 @@ namespace IVUnity.Resolver
         }
 
         public static Material Build(string shaderName, Texture2D mainTex, Texture2D normalTex, Texture2D specularTex,
-            bool nightFixture = false, bool authoredVisibility = false)
+            bool nightFixture = false, bool authoredVisibility = false, bool streetLamp = false,
+            bool alphaEmission = false, float emissiveMultiplier = 0f)
         {
             nightFixture = !authoredVisibility && (nightFixture ||
                 shaderName == "gta_emissivenight" || shaderName == "GTA IV/gta_emissivenight");
-            var key = new MaterialKey(nightFixture ? shaderName + ":night-fixture" : shaderName,
-                mainTex, normalTex, specularTex);
+            string materialName = nightFixture ? shaderName + (streetLamp ? ":street-lamp" : ":night-fixture") : shaderName;
+            // Normalize the authored strength to the existing Unity emission scale.
+            float authoredEmission = alphaEmission && emissiveMultiplier > 0f && emissiveMultiplier <= 128f
+                ? emissiveMultiplier / 16f : 1f;
+            var key = new MaterialKey(alphaEmission ? materialName + ":alpha-emission" : materialName,
+                mainTex, normalTex, specularTex, strength: authoredEmission);
 
             lock (cacheLock)
             {
                 if (cache.TryGetValue(key, out var existing) && existing != null) return existing;
 
                 var shader = ResolveShader(shaderName);
-                var mat = BuildHardwareMaterial(shader, mainTex, normalTex);
+                var mat = BuildHardwareMaterial(shader, mainTex, normalTex, alphaEmission);
+                if (mat != null && authoredEmission != 1f)
+                    mat.SetColor("_EmissiveColor", mat.GetColor("_EmissiveColor") * authoredEmission);
                 if (mat == null)
                 {
                     mat = new Material(shader) { enableInstancing = true };
                     if (mainTex     != null) mat.SetTexture("_MainTex", mainTex);
                     if (normalTex   != null) mat.SetTexture("_BumpMap", normalTex);
                     if (specularTex != null) mat.SetTexture("_SpecTex", specularTex);
+                    if (alphaEmission && mat.HasProperty("_GtaEmissionAlpha"))
+                    {
+                        mat.SetFloat("_GtaEmissionAlpha", 1f);
+                        mat.SetFloat("_GtaEmissionStrength", authoredEmission);
+                        if (mat.HasProperty("_GtaEmissionSrcBlend"))
+                        {
+                            mat.SetFloat("_GtaEmissionSrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                            mat.SetFloat("_GtaEmissionDstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                            mat.SetFloat("_GtaEmissionZWrite", 0f);
+                        }
+                        mat.SetOverrideTag("RenderType", "Transparent");
+                        mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+                        mat.SetShaderPassEnabled("ShadowCaster", false);
+                    }
                 }
                 if (nightFixture && (mat.HasProperty("_NightFixtureEmission") || mat.HasProperty("_EmissiveColor")))
                 {
                     var emission = mat.HasProperty("_EmissiveColor") ? mat.GetColor("_EmissiveColor") : Color.black;
-                    nightMaterials.Add(mat, emission);
-                    ApplyNightEmission(mat, emission);
+                    nightMaterials.Add(mat, (emission, streetLamp, alphaEmission));
+                    ApplyNightEmission(mat, emission, streetLamp, alphaEmission);
                 }
                 else if (mat.HasProperty("_EmissiveColor"))
                 {
                     var emission = mat.GetColor("_EmissiveColor");
                     if (emission.maxColorComponent > 0f)
                     {
-                        emissiveMaterials.Add(mat, emission);
-                        mat.SetColor("_EmissiveColor", EmissiveColorForTime(emission));
+                        emissiveMaterials.Add(mat, (emission, alphaEmission));
+                        mat.SetColor("_EmissiveColor", EmissiveColorForTime(emission, alphaEmission));
                     }
                 }
                 cache[key] = mat;
@@ -184,7 +214,7 @@ namespace IVUnity.Resolver
             false;
 #endif
 
-        private static Material BuildHardwareMaterial(Shader source, Texture2D albedo, Texture2D normal)
+        private static Material BuildHardwareMaterial(Shader source, Texture2D albedo, Texture2D normal, bool alphaEmission = false)
         {
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             if (!UsesHardwareMaterials) return null;
@@ -194,14 +224,14 @@ namespace IVUnity.Resolver
             if (hardwareTemplate == null)
                 throw new InvalidOperationException("The map HDRP material is missing.");
             int queue = source.renderQueue;
-            var surface = queue > (int)UnityEngine.Rendering.RenderQueue.GeometryLast
+            var surface = alphaEmission || queue > (int)UnityEngine.Rendering.RenderQueue.GeometryLast
                 ? HardwareSurface.Transparent
                 : queue == (int)UnityEngine.Rendering.RenderQueue.AlphaTest
                     ? HardwareSurface.DoubleSidedAlphaTest
                     : source.name is "GTA IV/gta_default" or "GTA IV/gta_emissive" or
                         "GTA IV/gta_emissivenight" or "GTA IV/gta_emissivestrong"
                         ? HardwareSurface.AlphaTest : HardwareSurface.Opaque;
-            int sortPriority = surface == HardwareSurface.Transparent
+            int sortPriority = surface == HardwareSurface.Transparent && !alphaEmission
                 ? queue - (int)UnityEngine.Rendering.RenderQueue.Transparent
                 : 0;
             var emission = GetHardwareEmission(source.name);
@@ -290,16 +320,17 @@ namespace IVUnity.Resolver
             public readonly Texture2D Slot1;
             public readonly Texture2D Slot2;
             public readonly Texture2D Slot3;
+            private readonly float strength;
 
-            public MaterialKey(string shader, Texture2D s0, Texture2D s1, Texture2D s2, Texture2D s3 = null)
-            { Shader = shader ?? string.Empty; Slot0 = s0; Slot1 = s1; Slot2 = s2; Slot3 = s3; }
+            public MaterialKey(string shader, Texture2D s0, Texture2D s1, Texture2D s2, Texture2D s3 = null, float strength = 0f)
+            { Shader = shader ?? string.Empty; Slot0 = s0; Slot1 = s1; Slot2 = s2; Slot3 = s3; this.strength = strength; }
 
             public bool Equals(MaterialKey other) =>
                 string.Equals(Shader, other.Shader, StringComparison.Ordinal) &&
                 ReferenceEquals(Slot0, other.Slot0) &&
                 ReferenceEquals(Slot1, other.Slot1) &&
                 ReferenceEquals(Slot2, other.Slot2) &&
-                ReferenceEquals(Slot3, other.Slot3);
+                ReferenceEquals(Slot3, other.Slot3) && strength == other.strength;
 
             public override bool Equals(object obj) => obj is MaterialKey k && Equals(k);
 
@@ -312,7 +343,7 @@ namespace IVUnity.Resolver
                     h = (h * 397) ^ (Slot1 != null ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Slot1) : 0);
                     h = (h * 397) ^ (Slot2 != null ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Slot2) : 0);
                     h = (h * 397) ^ (Slot3 != null ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Slot3) : 0);
-                    return h;
+                    return (h * 397) ^ strength.GetHashCode();
                 }
             }
 

@@ -3,6 +3,8 @@ Shader "GTA IV/gta_glass_emissive"
     Properties
     {
         [HideInInspector] _StippleAlpha ("Stipple Alpha", Float) = 1
+        [HideInInspector] _GtaEmissionAlpha ("Emissive Alpha", Float) = 0
+        [HideInInspector] _GtaEmissionStrength ("Emissive Strength", Float) = 1
         _MainTex ("Diffuse", 2D) = "white" {}
     }
     SubShader
@@ -31,6 +33,8 @@ Shader "GTA IV/gta_glass_emissive"
 
             CBUFFER_START(UnityPerMaterial)
             float _StippleAlpha;
+            float _GtaEmissionAlpha;
+            float _GtaEmissionStrength;
             CBUFFER_END
 
             #ifdef UNITY_DOTS_INSTANCING_ENABLED
@@ -55,7 +59,7 @@ Shader "GTA IV/gta_glass_emissive"
                 float fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
 
                 // Emissive base — self-lit, no shadow dependency
-                half3 color = tex.rgb;
+                half3 color = tex.rgb * ((1.0 + _GTA_NightEmissionBoost) * _GtaEmissionStrength);
 
                 // Fresnel reflection on top of emissive
                 float3 reflDir = reflect(-V, N);
@@ -69,7 +73,7 @@ Shader "GTA IV/gta_glass_emissive"
                 color += pow(saturate(dot(N, H)), 512.0) * 0.8 * mainLight.color * baked.z * GTA_RealtimeSunWeight(baked);
 
                 color = GTA_ApplyFog(color, i.fogFactor);
-                float alpha = lerp(tex.a, 1.0, fresnel * 0.5);
+                float alpha = _GtaEmissionAlpha > 0.5 ? tex.a : lerp(tex.a, 1.0, fresnel * 0.5);
                 return half4(color, alpha);
             }
             ENDHLSL

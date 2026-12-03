@@ -79,6 +79,10 @@ namespace IVUnity.ECS.GameMode
         private uint lastWorldVersion;
         private Vector3 lastOrigin;
         private bool hasBuilt;
+        private EntityQuery pendingMapGeometry;
+        private Matrix4x4 lastPathViewProjection;
+        private float pathSettleUntil;
+        private const float PathSceneSettleSeconds = .35f;
 
         public StreamedMapRayTracing(Camera camera)
         {
@@ -124,7 +128,7 @@ namespace IVUnity.ECS.GameMode
             exposure.compensation.Override(0);
             rayTracingProfile.Add<Tonemapping>();
             var bloom = rayTracingProfile.Add<Bloom>();
-            bloom.threshold.Override(1f);
+            bloom.threshold.Override(.92f);
             bloom.scatter.Override(.64f);
             UpdateNightPostProcessing();
             rayTracingProfile.Add<Fog>().enabled.Override(false);
@@ -214,7 +218,7 @@ namespace IVUnity.ECS.GameMode
         {
             bool night = GameSettings.NightLightsEnabled;
             rayTracingProfile.TryGet<Bloom>(out var bloom);
-            bloom.intensity.Override(night ? .43f : 0f);
+            bloom.intensity.Override(night ? .5f : 0f);
             rayTracingProfile.TryGet<Tonemapping>(out var tonemapping);
             tonemapping.mode.Override(night ? TonemappingMode.Neutral : TonemappingMode.None);
         }
@@ -230,7 +234,11 @@ namespace IVUnity.ECS.GameMode
             if (currentWorld == null || !currentWorld.IsCreated) return;
             if (currentWorld != world)
             {
-                if (world != null && world.IsCreated) mapGeometry.Dispose();
+                if (world != null && world.IsCreated)
+                {
+                    mapGeometry.Dispose();
+                    pendingMapGeometry.Dispose();
+                }
                 world = currentWorld;
                 ClearMapInstances();
                 mapGeometry = world.EntityManager.CreateEntityQuery(
@@ -238,6 +246,9 @@ namespace IVUnity.ECS.GameMode
                     ComponentType.ReadOnly<MaterialMeshInfo>(),
                     ComponentType.ReadOnly<LocalToWorld>(),
                     ComponentType.ReadOnly<WorldRenderBounds>());
+                pendingMapGeometry = world.EntityManager.CreateEntityQuery(
+                    ComponentType.ReadOnly<WorldInstanceTag>(), ComponentType.ReadOnly<StreamingState>());
+                pendingMapGeometry.SetSharedComponentFilter(new StreamingState { Value = StreamingStateValue.Pending });
             }
 
             var graphics = world.GetExistingSystemManaged<EntitiesGraphicsSystem>();
@@ -275,6 +286,19 @@ namespace IVUnity.ECS.GameMode
             attachedCamera = HDCamera.GetOrCreate(camera);
             attachedCamera.rayTracingAccelerationStructure = accelerationStructure;
             int entityOrder = manager.EntityOrderVersion;
+            if (!realtime)
+            {
+                // Keep showing a fresh preview while the camera and streamed scene settle.
+                // Start progressive sampling once, on the final set of visible instances.
+                var viewProjection = camera.nonJitteredProjectionMatrix * camera.worldToCameraMatrix;
+                float now = Time.realtimeSinceStartup;
+                if (!lastPathViewProjection.Equals(viewProjection) || !pendingMapGeometry.IsEmpty)
+                {
+                    lastPathViewProjection = viewProjection;
+                    pathSettleUntil = now + PathSceneSettleSeconds;
+                }
+                if (now < pathSettleUntil) pipeline.ResetPathTracing(attachedCamera);
+            }
             if (hasBuilt && entityOrder == lastEntityOrder &&
                 lastLimited == limitToEffectReach && lastReach == effectReach && lastCullingMatrix.Equals(cullingMatrix))
             {
@@ -360,7 +384,11 @@ namespace IVUnity.ECS.GameMode
 
             if (!geometryChanged && lastOrigin.Equals(origin)) return;
             SubmitBuild(context, origin);
-            if (geometryChanged && !realtime) pipeline.ResetPathTracing(attachedCamera);
+            if (geometryChanged && !realtime)
+            {
+                pathSettleUntil = Time.realtimeSinceStartup + PathSceneSettleSeconds;
+                pipeline.ResetPathTracing(attachedCamera);
+            }
         }
 
         private void SubmitBuild(ScriptableRenderContext context, Vector3 origin)
@@ -409,6 +437,7 @@ namespace IVUnity.ECS.GameMode
         private void ClearMapInstances()
         {
             hasBuilt = false;
+            pathSettleUntil = 0f;
             accelerationStructure.ClearInstances();
             instances.Clear();
             batches.Clear();
@@ -652,7 +681,11 @@ namespace IVUnity.ECS.GameMode
             RenderPipelineManager.beginCameraRendering -= BuildForCamera;
             if (attachedCamera != null && attachedCamera.rayTracingAccelerationStructure == accelerationStructure)
                 attachedCamera.rayTracingAccelerationStructure = null;
-            if (world != null && world.IsCreated) mapGeometry.Dispose();
+            if (world != null && world.IsCreated)
+                {
+                mapGeometry.Dispose();
+                pendingMapGeometry.Dispose();
+            }
             if (cameraData != null) cameraData.volumeLayerMask = previousVolumeMask;
             if (rayTracingVolume != null) UnityEngine.Object.Destroy(rayTracingVolume);
             UnityEngine.Object.Destroy(rayTracingProfile);

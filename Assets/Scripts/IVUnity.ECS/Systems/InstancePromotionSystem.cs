@@ -129,6 +129,8 @@ namespace IVUnity.ECS
 
                     EntityManager.SetComponentData(child, sub.LocalTransform);
                     EntityManager.SetComponentData(child, new Parent { Value = root });
+                    if (sub.SignalColor != 0)
+                        EntityManager.AddComponentData(child, new TrafficLens { Color = sub.SignalColor });
                     EntityManager.SetComponentData(child, new MaterialMeshInfo(sub.MaterialId, sub.MeshId, (ushort)0));
                     EntityManager.SetComponentData(child, new RenderBounds { Value = sub.Bounds });
                     EntityManager.SetComponentData(child, new StippleAlpha { Value = 1.0f });
@@ -154,7 +156,7 @@ namespace IVUnity.ECS
                 {
                     var lights = EntityManager.AddBuffer<StreamedLight>(root);
                     if (entry.Lights != null)
-                        foreach (var light in entry.Lights) lights.Add(new StreamedLight { Value = light });
+                        foreach (var light in entry.Lights) lights.Add(new StreamedLight { Value = light, Role = entry.LightRole });
                     if (entry.StripLights != null)
                         foreach (var strip in entry.StripLights) lights.Add(strip);
                 }

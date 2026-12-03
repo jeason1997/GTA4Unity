@@ -94,7 +94,11 @@ namespace IVUnity.ECS
 
         public static ModelLoadResult ReadModel(uint hash, ModelCatalog.Entry entry)
         {
-            var result = new ModelLoadResult { Hash = hash, IdeLights = entry.IdeLights, IsTimedObject = entry.VisibilityHours.HasValue };
+            var result = new ModelLoadResult
+            {
+                Hash = hash, IdeLights = entry.IdeLights, IsTimedObject = entry.VisibilityHours.HasValue,
+                LightRole = StreamedLight.GetRole(entry.Definition?.modelName)
+            };
 
             // --- Model ---
             try
@@ -180,6 +184,36 @@ namespace IVUnity.ECS
             WddSingleEntry entry => entry.Lights,
             _ => Array.Empty<RageLib.Models.Resource.DrawableLight>()
         };
+
+        internal static RageLib.Models.Resource.DrawableLight[] ResolveIdeLights(IModelFile model,
+            RageLib.Models.Resource.DrawableLight[] authored)
+        {
+            if (authored == null || model is not ModelFragTypeFile fragment) return authored;
+            var skeleton = fragment.File.Data.Skeleton;
+            if (skeleton?.Bones == null || skeleton.BoneCount == 0) return authored;
+
+            var bones = ModelFlatten.BuildBoneWorldTransforms(skeleton.Bones, skeleton.BoneCount);
+            var resolved = (RageLib.Models.Resource.DrawableLight[])authored.Clone();
+            for (int i = 0; i < resolved.Length; i++)
+            {
+                var light = resolved[i];
+                if (light.BoneTag < 0) continue;
+                foreach (var mapping in skeleton.BoneIDMappings)
+                {
+                    if ((ushort)mapping.ID != light.BoneTag || mapping.Index < 0 || mapping.Index >= bones.Length)
+                        continue;
+                    var bone = bones[mapping.Index];
+                    var position = bone.TransformPoint(RageCoordinates.Position(light.Position));
+                    var direction = bone.TransformDirection(RageCoordinates.Position(light.Direction));
+                    resolved[i] = new RageLib.Models.Resource.DrawableLight(
+                        RageCoordinates.InversePosition(position), RageCoordinates.InversePosition(direction), light.Color,
+                        light.Range, light.Intensity, light.CoronaSize, light.InnerAngle, light.OuterAngle, light.Flags,
+                        light.Type, light.CoronaBrightness, light.FadeDistance);
+                    break;
+                }
+            }
+            return resolved;
+        }
 
         private static IModelFile OpenModelByExtension(ModelCatalog.Entry entry, byte[] data, out string reason)
         {

@@ -97,6 +97,11 @@ namespace IVUnity.ECS
         public StreamingStateValue Value;
     }
 
+    internal struct TrafficLens : IComponentData
+    {
+        public byte Color;
+    }
+
     public struct MapVisibilityHours : IComponentData
     {
         // GTA IV TOBJ stores one visibility bit per clock hour in the lower 24 bits.

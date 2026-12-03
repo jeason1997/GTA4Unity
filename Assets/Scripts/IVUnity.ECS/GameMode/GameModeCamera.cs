@@ -1,4 +1,5 @@
 using Unity.Entities;
+using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -13,6 +14,7 @@ namespace IVUnity.ECS.GameMode
 
         private static readonly int ShadowFill = Shader.PropertyToID("_GTA_ShadowFill");
         private static readonly int FunlandOnly = Shader.PropertyToID("_GTA_FunlandOnly");
+        private static readonly int NightEmissionBoost = Shader.PropertyToID("_GTA_NightEmissionBoost");
         private RenderPipelineAsset previousPipeline;
         private UniversalRenderPipelineAsset gamePipeline;
         private Camera gameCamera;
@@ -24,6 +26,8 @@ namespace IVUnity.ECS.GameMode
         private AnisotropicFiltering previousFiltering;
         private MapEnvironment environment;
         private StreamedMapLights mapLights;
+        private CameraTarget pathSignalCamera;
+        private bool hasPathSignalCamera;
         private readonly MapBakedLighting bakedLighting = new MapBakedLighting();
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
         private PcLighting pcLighting;
@@ -59,8 +63,10 @@ namespace IVUnity.ECS.GameMode
         private void ApplySettings()
         {
             var settings = GameSettings.Current;
-            Resolver.MaterialResolver.SetNightEmission(GameSettings.NightLightsEnabled);
+            bool night = GameSettings.NightLightsEnabled;
             int lightingMode = GameSettings.ActiveLightingMode;
+            Resolver.MaterialResolver.SetNightEmission(night, lightingMode == GameSettings.RealtimeRayTracing);
+            Shader.SetGlobalFloat(NightEmissionBoost, night ? .65f : 0f);
             if (environment.Apply(lightingMode, settings))
             {
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
@@ -121,6 +127,7 @@ namespace IVUnity.ECS.GameMode
             QualitySettings.anisotropicFiltering = previousFiltering;
             Shader.SetGlobalFloat(ShadowFill, 0f);
             Shader.SetGlobalFloat(FunlandOnly, 0f);
+            Shader.SetGlobalFloat(NightEmissionBoost, 0f);
             if (gamePipeline != null)
             {
                 if (QualitySettings.renderPipeline == gamePipeline)
@@ -148,6 +155,21 @@ namespace IVUnity.ECS.GameMode
             if (cameraQuery.IsEmpty) return;
 
             var target = cameraQuery.GetSingleton<CameraTarget>();
+            // Capture matching signal meshes and lights for each path-traced view.
+            // A live signal cycle would keep invalidating an otherwise still exposure.
+            if (GameSettings.ActiveLightingMode == GameSettings.PathTracing)
+            {
+                if (!hasPathSignalCamera ||
+                    math.distancesq(pathSignalCamera.Position, target.Position) > .000001f ||
+                    math.abs(math.dot(pathSignalCamera.Rotation.value, target.Rotation.value)) < .9999999f)
+                {
+                    pathSignalCamera = target;
+                    hasPathSignalCamera = true;
+                    GameSettings.PathSignalPhase = Time.time % 32f;
+                }
+            }
+            else
+                hasPathSignalCamera = false;
             transform.position = target.Position;
             transform.rotation = target.Rotation;
             bakedLighting.Update(transform.position);

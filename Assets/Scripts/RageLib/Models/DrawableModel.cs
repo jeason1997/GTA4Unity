@@ -176,6 +176,8 @@ public class RageMaterial
     public RageUnityTexture normalTex;
     public RageUnityTexture specularTex;
     public string shaderName;
+    public bool alphaEmission;
+    public float emissiveMultiplier;
     public string textureName;
     public string normalTextureName;
     public string specularTextureName;

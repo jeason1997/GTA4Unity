@@ -142,6 +142,9 @@ namespace IVUnity.ECS
                 dep = new WriteAlphaJob
                 {
                     ParentHandle = GetComponentTypeHandle<Parent>(true),
+                    SignalHandle = GetComponentTypeHandle<TrafficLens>(true),
+                    TransformHandle = GetComponentTypeHandle<LocalToWorld>(true),
+                    SignalPhase = GameSettings.MapSignalPhase,
                     AlphaHandle = GetComponentTypeHandle<StippleAlpha>(false),
                     RenderHandle = GetComponentTypeHandle<MaterialMeshInfo>(false),
                     LodParents = GetComponentLookup<LodRef>(true),
@@ -291,6 +294,9 @@ namespace IVUnity.ECS
         struct WriteAlphaJob : IJobChunk
         {
             [ReadOnly] public ComponentTypeHandle<Parent> ParentHandle;
+            [ReadOnly] public ComponentTypeHandle<TrafficLens> SignalHandle;
+            [ReadOnly] public ComponentTypeHandle<LocalToWorld> TransformHandle;
+            public float SignalPhase;
             public ComponentTypeHandle<StippleAlpha> AlphaHandle;
             public ComponentTypeHandle<MaterialMeshInfo> RenderHandle;
             [ReadOnly] public ComponentLookup<LodRef> LodParents;
@@ -303,11 +309,16 @@ namespace IVUnity.ECS
             {
                 var parents = chunk.GetNativeArray(ref ParentHandle);
                 var alphas = chunk.GetNativeArray(ref AlphaHandle);
+                var signals = chunk.Has(ref SignalHandle) ? chunk.GetNativeArray(ref SignalHandle) : default;
+                var transforms = signals.IsCreated ? chunk.GetNativeArray(ref TransformHandle) : default;
 
                 for (int i = 0; i < chunk.Count; i++)
                 {
                     Entity root = parents[i].Value;
                     float alpha = FadingMap.TryGetValue(root, out float fade) ? fade : 1f;
+                    if (signals.IsCreated && !StreamedLight.SignalColorIsActive(
+                        signals[i].Color, transforms[i].Value.c2.xyz, SignalPhase))
+                        alpha = 0f;
                     // HDRP Lit does not sample the GTA URP stipple property. Use matching
                     // hard visibility for both rasterization and the DXR map query.
                     if (HardSwitch)

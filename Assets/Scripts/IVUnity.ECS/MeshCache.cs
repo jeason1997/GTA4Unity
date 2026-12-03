@@ -23,6 +23,7 @@ namespace IVUnity.ECS
         public BatchMaterialID MaterialId;
         public LocalTransform  LocalTransform;
         public AABB            Bounds;
+        internal byte SignalColor;
         #if UNITY_EDITOR
         public string          ShaderName;
         #endif
@@ -34,6 +35,7 @@ namespace IVUnity.ECS
         public SubMeshRef[] SubMeshes;
         public RageLib.Models.Resource.DrawableLight[] Lights;
         internal StreamedLight[] StripLights;
+        internal MapLightRole LightRole;
         public int RefCount;
         public float LastUsedTime;
         // Number of consecutive Failed states we've evicted-and-retried. Capped by
@@ -80,6 +82,7 @@ namespace IVUnity.ECS
         public uint Hash;
         public RageLib.Models.Resource.DrawableLight[] IdeLights;
         public bool IsTimedObject;
+        internal MapLightRole LightRole;
         public IModelFile ModelFile;       // ModelFile for .wdr, ModelFragTypeFile for .wft
         public System.Collections.Generic.List<FlatSubMesh> PreparedSubMeshes;
         public TextureFile[] Textures;     // null if no texture (legacy V1 path)

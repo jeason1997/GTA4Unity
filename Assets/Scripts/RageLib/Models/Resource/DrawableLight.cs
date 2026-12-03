@@ -19,10 +19,11 @@ namespace RageLib.Models.Resource
         public readonly byte Type;
         public readonly float CoronaBrightness;
         public readonly float FadeDistance;
+        public readonly int BoneTag;
 
         public DrawableLight(Vector3 position, Vector3 direction, Color32 color, float range,
             float intensity, float coronaSize, float innerAngle, float outerAngle, uint flags,
-            byte type, float coronaBrightness, float fadeDistance)
+            byte type, float coronaBrightness, float fadeDistance, int boneTag = -1)
         {
             Position = position;
             Direction = direction;
@@ -36,6 +37,7 @@ namespace RageLib.Models.Resource
             Type = type;
             CoronaBrightness = coronaBrightness;
             FadeDistance = fadeDistance;
+            BoneTag = boneTag;
         }
 
         internal DrawableLight(BinaryReader reader)
@@ -57,6 +59,7 @@ namespace RageLib.Models.Resource
             Type = reader.ReadByte();
             CoronaBrightness = reader.ReadSingle();
             FadeDistance = reader.ReadSingle();
+            BoneTag = -1;
             reader.BaseStream.Position = start + RecordSize;
         }
 

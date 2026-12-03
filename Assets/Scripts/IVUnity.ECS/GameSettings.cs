@@ -33,6 +33,15 @@ namespace IVUnity.ECS
         public int fieldOfView = 60;
         public bool cameraCollision = true;
         public int collisionRadius = 200;
+        public int mapLightDistance;
+        public int mapLightLimit;
+
+        public static int MaxMapLightDistance => Application.isMobilePlatform ? 350 : 800;
+        public static int MaxMapLightLimit => Application.isMobilePlatform ? 32 : 96;
+        internal int EffectiveMapLightDistance => mapLightDistance > 0 ? mapLightDistance :
+            Application.isMobilePlatform ? 120 : 320;
+        internal int EffectiveMapLightLimit => mapLightLimit > 0 ? mapLightLimit :
+            Application.isMobilePlatform ? 12 : GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode) ? 48 : 32;
 
         internal void Validate()
         {
@@ -55,6 +64,8 @@ namespace IVUnity.ECS
             if (frameRate != -1) frameRate = Mathf.Clamp(frameRate, 30, 120);
             fieldOfView = Mathf.Clamp(fieldOfView, MinFieldOfView, MaxFieldOfView);
             collisionRadius = Mathf.Clamp(collisionRadius, 100, 400);
+            if (mapLightDistance != 0) mapLightDistance = Mathf.Clamp(mapLightDistance, 40, MaxMapLightDistance);
+            if (mapLightLimit != 0) mapLightLimit = Mathf.Clamp(mapLightLimit, 8, MaxMapLightLimit);
         }
     }
 
@@ -88,6 +99,9 @@ namespace IVUnity.ECS
             mode == 0 || IsHardwareLighting(mode);
         internal static uint MapHourBit => 1u << ((Current != null && SupportsEnvironmentSettings(ActiveLightingMode)
             ? Current.timeMinutes : DisplayOptions.Midday) / 60);
+
+        internal static float PathSignalPhase { get; set; }
+        internal static float MapSignalPhase => ActiveLightingMode == PathTracing ? PathSignalPhase : Time.time % 32f;
 
         internal static bool NightLightsEnabled => Current != null && SupportsEnvironmentSettings(ActiveLightingMode) &&
             (Current.timeMinutes < 6 * 60 || Current.timeMinutes >= 18 * 60);
@@ -123,6 +137,7 @@ namespace IVUnity.ECS
             Changed = null;
             pendingSave = false;
             StartupLightingMode = 0;
+            PathSignalPhase = 0f;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]

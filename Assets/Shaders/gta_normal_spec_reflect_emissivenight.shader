@@ -3,6 +3,11 @@ Shader "GTA IV/gta_normal_spec_reflect_emissivenight"
     Properties
     {
         [HideInInspector] _StippleAlpha ("Stipple Alpha", Float) = 1
+        [HideInInspector] _GtaEmissionAlpha ("Emissive Alpha", Float) = 0
+        [HideInInspector] _GtaEmissionStrength ("Emissive Strength", Float) = 1
+        [HideInInspector] _GtaEmissionSrcBlend ("Source Blend", Float) = 1
+        [HideInInspector] _GtaEmissionDstBlend ("Destination Blend", Float) = 0
+        [HideInInspector] _GtaEmissionZWrite ("Depth Write", Float) = 1
         _MainTex ("Diffuse", 2D) = "white" {}
         _BumpMap ("Normal Map", 2D) = "bump" {}
         _SpecTex ("Specular", 2D) = "black" {}
@@ -22,7 +27,8 @@ Shader "GTA IV/gta_normal_spec_reflect_emissivenight"
             Name "GTA Forward"
             Tags { "LightMode" = "UniversalForward" }
             Cull Back
-            ZWrite On
+            ZWrite [_GtaEmissionZWrite]
+            Blend [_GtaEmissionSrcBlend] [_GtaEmissionDstBlend]
             ZTest LEqual
 
             HLSLPROGRAM
@@ -46,6 +52,8 @@ Shader "GTA IV/gta_normal_spec_reflect_emissivenight"
             CBUFFER_START(UnityPerMaterial)
             float _StippleAlpha;
             float _Shininess;
+            float _GtaEmissionAlpha;
+            float _GtaEmissionStrength;
             CBUFFER_END
 
             #ifdef UNITY_DOTS_INSTANCING_ENABLED
@@ -81,7 +89,7 @@ Shader "GTA IV/gta_normal_spec_reflect_emissivenight"
                 half3 color = GTA_LightingWithShadow(diffuse.rgb, N, i.positionWS);
                 color += specColor;
                 color += envColor * specMap.r * 0.3;
-                color += diffuse.rgb; // emissive term
+                color += diffuse.rgb * ((1.0 + _GTA_NightEmissionBoost) * _GtaEmissionStrength); // emissive term
                 color = GTA_ApplyFog(color, i.fogFactor);
 
                 return half4(color, diffuse.a);
@@ -109,6 +117,8 @@ Shader "GTA IV/gta_normal_spec_reflect_emissivenight"
             CBUFFER_START(UnityPerMaterial)
             float _StippleAlpha;
             float _Shininess;
+            float _GtaEmissionAlpha;
+            float _GtaEmissionStrength;
             CBUFFER_END
 
             #ifdef UNITY_DOTS_INSTANCING_ENABLED

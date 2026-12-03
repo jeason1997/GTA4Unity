@@ -324,6 +324,14 @@ namespace RageLib.Models
                 material.normalTextureName = normalTexName;
                 material.specularTex = specularTex;
                 material.specularTextureName = specularTexName;
+                material.alphaEmission = drawableMat.ShaderPreset is "gta_emissive_alpha.sps" or
+                    "gta_emissivenight_alpha.sps" or "gta_emissivestrong_alpha.sps" or
+                    "gta_glass_emissive_alpha.sps" or "gta_glass_emissivenight_alpha.sps" or
+                    "gta_normal_spec_reflect_emissive_alpha.sps" or "gta_normal_spec_reflect_emissivenight_alpha.sps";
+                if (material.alphaEmission &&
+                    drawableMat.Parameters.TryGetValue((int)ParamNameHash.EmissiveMultiplier, out var emissive) &&
+                    emissive is MaterialParamVector4 multiplier)
+                    material.emissiveMultiplier = multiplier.Value.X;
 
                 if (drawableMat.ShaderName != null &&
                     drawableMat.ShaderName.IndexOf("terrain_va", StringComparison.OrdinalIgnoreCase) >= 0)

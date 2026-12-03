@@ -22,7 +22,8 @@ public class Item_2DFX : IDE_Item
             new Vector3(Number(32), Number(33), Number(34)),
             new Color32(Channel(10), Channel(11), Channel(12), 255),
             Number(31), Number(27), Number(18), Number(25), Number(26),
-            uint.Parse(fields[24], CultureInfo.InvariantCulture), type, Number(41), Number(39));
+            uint.Parse(fields[24], CultureInfo.InvariantCulture), type, Number(41), Number(39),
+            int.Parse(fields[38], CultureInfo.InvariantCulture));
         ModelName = fields[0].Trim();
     }
 }
