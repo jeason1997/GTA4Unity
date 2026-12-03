@@ -1,0 +1,125 @@
+using System;
+using UnityEngine;
+
+namespace IVUnity.ECS.GameMode
+{
+    internal sealed class MapEnvironment : IDisposable
+    {
+        private static readonly (int Minute, float Altitude, float Yaw, float Intensity, Color Tint)[] SunKeys =
+        {
+            (0, -32f, 0f, 0f, Color.white),
+            (300, -6f, 75f, 0f, new Color(1f, .65f, .45f)),
+            (330, 0f, 80f, .14f, new Color(1f, .7f, .5f)),
+            (420, 12f, 82f, .65f, new Color(1f, .82f, .68f)),
+            (DisplayOptions.Midday, 70f, -150f, 1f, Color.white),
+            (1110, 7f, -95f, .52f, new Color(1f, .69f, .48f)),
+            (1170, -6f, -82f, 0f, new Color(1f, .59f, .39f)),
+            (DisplayOptions.MinutesPerDay, -32f, 0f, 0f, Color.white)
+        };
+        private readonly Light sun = RenderSettings.sun;
+        private readonly Material originalSky = RenderSettings.skybox;
+        private readonly bool originalFog = RenderSettings.fog;
+        private readonly Color originalFogColor = RenderSettings.fogColor;
+        private readonly float originalFogDensity = RenderSettings.fogDensity;
+        private readonly FogMode originalFogMode = RenderSettings.fogMode;
+        private readonly Quaternion originalRotation;
+        private readonly Color originalSunColor;
+        private readonly float originalSunIntensity;
+        private Material customSky;
+        private MapWeather weather;
+        private int time = DisplayOptions.Midday;
+
+        public bool IsDefault => weather == MapWeather.Clear && time == DisplayOptions.Midday;
+        public float FogDistance => weather == MapWeather.Foggy ? 115f : 0f;
+        public Color FogColor => RenderSettings.fogColor;
+
+        public MapEnvironment()
+        {
+            if (sun == null) return;
+            originalRotation = sun.transform.rotation;
+            originalSunColor = sun.color;
+            originalSunIntensity = sun.intensity;
+        }
+
+        public bool Apply(int mode, DisplayOptions options)
+        {
+            bool enabled = GameSettings.SupportsEnvironmentSettings(mode);
+            MapWeather nextWeather = enabled ? options.weather : MapWeather.Clear;
+            int nextTime = enabled ? options.timeMinutes : DisplayOptions.Midday;
+            if (nextWeather == weather && nextTime == time) return false;
+            weather = nextWeather;
+            time = nextTime;
+            if (IsDefault)
+            {
+                Restore(mode);
+                return true;
+            }
+
+            int upper = 1;
+            while (time > SunKeys[upper].Minute) upper++;
+            var start = SunKeys[upper - 1];
+            var end = SunKeys[upper];
+            float progress = Mathf.InverseLerp(start.Minute, end.Minute, time);
+            float altitude = Mathf.Lerp(start.Altitude, end.Altitude, progress);
+            float yaw = Mathf.LerpAngle(start.Yaw, end.Yaw, progress);
+            float moonlight = Mathf.InverseLerp(-6f, -32f, altitude);
+            float intensity = Mathf.Lerp(start.Intensity, end.Intensity, progress) + moonlight * .045f;
+            Color lightColor = altitude < -6f ? new Color(.63f, .76f, 1f) :
+                Color.Lerp(start.Tint, end.Tint, progress) * originalSunColor;
+            var (weatherWeight, cloudWeight, sunFactor) = weather switch
+            {
+                MapWeather.ExtraSunny => (0f, -.85f, 1.1f),
+                MapWeather.PartlyCloudy => (.14f, .35f, .83f),
+                MapWeather.Cloudy => (.8f, .8f, .48f),
+                MapWeather.Foggy => (.95f, .95f, .38f),
+                _ => (0f, 0f, 1f)
+            };
+            Quaternion skyRotation = time == DisplayOptions.Midday ? originalRotation : Quaternion.Euler(altitude, yaw, 0f);
+            Vector3 skySunDirection = -(skyRotation * Vector3.forward);
+            if (sun != null)
+            {
+                // At night the directional light follows the moon, opposite the sky's sun.
+                sun.transform.rotation = altitude < -6f ? Quaternion.LookRotation(skySunDirection) : skyRotation;
+                sun.color = Color.Lerp(lightColor, new Color(.82f, .89f, 1f), weatherWeight * .65f);
+                sun.intensity = SunIntensityFor(mode) * intensity * sunFactor;
+            }
+            if (originalSky != null)
+            {
+                customSky ??= new Material(originalSky);
+                customSky.SetVector("_BakedSunDirection", new Vector4(skySunDirection.x, skySunDirection.y, skySunDirection.z, 1f));
+                customSky.SetFloat("_WeatherOvercast", weatherWeight);
+                float originalCoverage = originalSky.GetFloat("_CloudCoverage");
+                customSky.SetFloat("_CloudCoverage", Mathf.Lerp(originalCoverage, cloudWeight < 0f ? 0f : .95f, Mathf.Abs(cloudWeight)));
+                RenderSettings.skybox = customSky;
+            }
+            RenderSettings.fog = originalFog || FogDistance > 0f;
+            var dayFog = Color.Lerp(originalFogColor, new Color(.65f, .69f, .72f), weatherWeight);
+            RenderSettings.fogColor = Color.Lerp(dayFog, new Color(.045f, .058f, .085f), moonlight);
+            RenderSettings.fogDensity = FogDistance > 0f ? 1f / FogDistance : originalFogDensity;
+            RenderSettings.fogMode = FogDistance > 0f ? FogMode.Exponential : originalFogMode;
+            return true;
+        }
+
+        private float SunIntensityFor(int mode) =>
+            originalSunIntensity * (GameSettings.IsHardwareLighting(mode) ? Mathf.PI : 1f);
+
+        private void Restore(int mode = 0)
+        {
+            RenderSettings.skybox = originalSky;
+            RenderSettings.fog = originalFog;
+            RenderSettings.fogColor = originalFogColor;
+            RenderSettings.fogDensity = originalFogDensity;
+            RenderSettings.fogMode = originalFogMode;
+            if (sun == null) return;
+            sun.transform.rotation = originalRotation;
+            sun.color = originalSunColor;
+            sun.intensity = SunIntensityFor(mode);
+        }
+
+        public void Dispose()
+        {
+            if (!IsDefault) Restore();
+            if (customSky != null) UnityEngine.Object.Destroy(customSky);
+        }
+    }
+}

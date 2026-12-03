@@ -22,6 +22,7 @@ namespace IVUnity.ECS.GameMode
         private int fullShadowResolution;
         private int previousFrameRate;
         private AnisotropicFiltering previousFiltering;
+        private MapEnvironment environment;
         private readonly MapBakedLighting bakedLighting = new MapBakedLighting();
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
         private PcLighting pcLighting;
@@ -35,6 +36,7 @@ namespace IVUnity.ECS.GameMode
             previousFrameRate = Application.targetFrameRate;
             previousFiltering = QualitySettings.anisotropicFiltering;
             appliedWidth = 0;
+            environment = new MapEnvironment();
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             if (GameSettings.IsHardwareLighting(GameSettings.StartupLightingMode))
                 pcLighting = new PcLighting(gameCamera);
@@ -56,6 +58,14 @@ namespace IVUnity.ECS.GameMode
         {
             var settings = GameSettings.Current;
             int lightingMode = GameSettings.ActiveLightingMode;
+            if (environment.Apply(lightingMode, settings))
+            {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+                if (pcLighting != null) pcLighting.UpdateEnvironment(environment);
+                else
+#endif
+                    DynamicGI.UpdateEnvironment();
+            }
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             pcLighting?.Apply(lightingMode, settings);
 #endif
@@ -98,6 +108,8 @@ namespace IVUnity.ECS.GameMode
             pcLighting?.Dispose();
             pcLighting = null;
 #endif
+            environment?.Dispose();
+            environment = null;
             bakedLighting.Dispose();
             GameSettings.Changed -= ApplySettings;
             Application.targetFrameRate = previousFrameRate;

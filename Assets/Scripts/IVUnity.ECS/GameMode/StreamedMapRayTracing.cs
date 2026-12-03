@@ -190,6 +190,21 @@ namespace IVUnity.ECS.GameMode
             path.enable.Override(mode == GameSettings.PathTracing);
         }
 
+        public void UpdateEnvironment(Cubemap sky, Cubemap displayedSky, MapEnvironment environment)
+        {
+            rayTracingProfile.TryGet<HDRISky>(out var background);
+            background.hdriSky.Override(displayedSky);
+            lightingSkyProfile.TryGet<HDRISky>(out var lighting);
+            lighting.hdriSky.Override(sky);
+            rayTracingProfile.TryGet<Fog>(out var fog);
+            fog.enabled.Override(environment.FogDistance > 0f);
+            fog.colorMode.Override(FogColorMode.ConstantColor);
+            fog.color.Override(environment.FogColor);
+            fog.meanFreePath.Override(environment.FogDistance > 0f ? environment.FogDistance : 400f);
+            fog.baseHeight.Override(60f);
+            fog.maximumHeight.Override(130f);
+        }
+
         private void BuildForCamera(ScriptableRenderContext context, Camera renderingCamera)
         {
             if (renderingCamera != camera || RenderPipelineManager.currentPipeline is not HDRenderPipeline pipeline ||

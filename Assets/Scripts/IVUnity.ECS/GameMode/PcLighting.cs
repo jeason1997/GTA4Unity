@@ -15,6 +15,17 @@ namespace IVUnity.ECS.GameMode
         private readonly StreamedMapRayTracing geometry;
         private readonly Cubemap sky;
         private readonly Cubemap displayedSky;
+        private Cubemap weatherSky;
+        private Cubemap displayedWeatherSky;
+        private static readonly (Vector3 Forward, Vector3 Right, Vector3 Up)[] CubeFaces =
+        {
+            (Vector3.right, Vector3.back, Vector3.up),
+            (Vector3.left, Vector3.forward, Vector3.up),
+            (Vector3.up, Vector3.right, Vector3.back),
+            (Vector3.down, Vector3.right, Vector3.forward),
+            (Vector3.forward, Vector3.right, Vector3.up),
+            (Vector3.back, Vector3.left, Vector3.up),
+        };
         private readonly Camera camera;
         private readonly HDAdditionalCameraData cameraData;
         private readonly bool previousDynamicResolution;
@@ -138,6 +149,73 @@ namespace IVUnity.ECS.GameMode
 
         public void UpdateOutput() => pathOutput?.Update();
 
+        public void UpdateEnvironment(MapEnvironment environment)
+        {
+            Cubemap radiance = null;
+            Cubemap background = null;
+            try
+            {
+                if (!environment.IsDefault && RenderSettings.skybox != null)
+                {
+                    radiance = CaptureWeatherSky(RenderSettings.skybox, true);
+                    background = CaptureWeatherSky(RenderSettings.skybox, false);
+                }
+                geometry.UpdateEnvironment(radiance ?? sky, background ?? displayedSky, environment);
+            }
+            catch
+            {
+                UnityEngine.Object.Destroy(radiance);
+                UnityEngine.Object.Destroy(background);
+                throw;
+            }
+            UnityEngine.Object.Destroy(weatherSky);
+            UnityEngine.Object.Destroy(displayedWeatherSky);
+            weatherSky = radiance;
+            displayedWeatherSky = background;
+            if (RenderPipelineManager.currentPipeline is HDRenderPipeline renderer)
+            {
+                renderer.RequestSkyEnvironmentUpdate();
+                renderer.ResetPathTracing(HDCamera.GetOrCreate(camera));
+            }
+        }
+
+        private static Cubemap CaptureWeatherSky(Material material, bool radiance)
+        {
+            // Draw the same procedural sky into cubemap faces without switching the active pipeline.
+            const int size = 256;
+            var format = radiance ? GraphicsFormat.R16G16B16A16_SFloat : GraphicsFormat.R8G8B8A8_SRGB;
+            var cube = new Cubemap(size, format, TextureCreationFlags.None);
+            var face = RenderTexture.GetTemporary(new RenderTextureDescriptor(size, size, format, 0));
+            try
+            {
+                using var commands = new CommandBuffer { name = "Map weather sky" };
+                var properties = new MaterialPropertyBlock();
+                properties.SetFloat("_SkyCapture", 1f);
+                properties.SetFloat("_BakeSkyRadiance", radiance ? 1f : 0f);
+                for (int i = 0; i < CubeFaces.Length; i++)
+                {
+                    var basis = CubeFaces[i];
+                    properties.SetVector("_SkyFaceForward", basis.Forward);
+                    properties.SetVector("_SkyFaceRight", basis.Right);
+                    properties.SetVector("_SkyFaceUp", basis.Up);
+                    commands.SetRenderTarget(face);
+                    commands.DrawProcedural(Matrix4x4.identity, material, 0, MeshTopology.Triangles, 3, 1, properties);
+                    commands.CopyTexture(face, 0, 0, cube, i, 0);
+                }
+                Graphics.ExecuteCommandBuffer(commands);
+                return cube;
+            }
+            catch
+            {
+                UnityEngine.Object.Destroy(cube);
+                throw;
+            }
+            finally
+            {
+                RenderTexture.ReleaseTemporary(face);
+            }
+        }
+
         private static Cubemap CaptureSky(Light sun, bool radiance)
         {
             var cube = new Cubemap(512, radiance ? GraphicsFormat.R16G16B16A16_SFloat : GraphicsFormat.R8G8B8A8_SRGB,
@@ -196,6 +274,8 @@ namespace IVUnity.ECS.GameMode
             }
             UnityEngine.Object.Destroy(sky);
             UnityEngine.Object.Destroy(displayedSky);
+            UnityEngine.Object.Destroy(weatherSky);
+            UnityEngine.Object.Destroy(displayedWeatherSky);
         }
     }
 }

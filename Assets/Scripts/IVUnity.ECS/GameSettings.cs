@@ -5,6 +5,7 @@ using UnityEngine.Rendering.Universal;
 namespace IVUnity.ECS
 {
     public enum EdgeSmoothing { Off, FXAA, SMAA, MSAA2, MSAA4, SMAAWithMSAA4 }
+    public enum MapWeather { Clear, Cloudy, Foggy, ExtraSunny, PartlyCloudy }
 
     [Serializable]
     public sealed class DisplayOptions
@@ -14,12 +15,17 @@ namespace IVUnity.ECS
         public const int LastScaledPercent = 95;
         public const int MinFieldOfView = 50;
         public const int MaxFieldOfView = 90;
+        public const int MinutesPerDay = 24 * 60;
+        public const int Midday = 12 * 60;
         public int windowWidth = 1920;
         public int renderPercent = 100;
         public bool fsr = true;
         public int shadows = 2;
         public int lightingMode = -1;
         public bool bakedLighting;
+        public MapWeather weather;
+        public int timeMinutes = -1;
+        public int timeOfDay; // Legacy preset saved before the clock slider.
         public EdgeSmoothing antiAliasing = EdgeSmoothing.SMAAWithMSAA4;
         public int lodPercent = 100;
         public bool anisotropic = true;
@@ -37,6 +43,13 @@ namespace IVUnity.ECS
             lightingMode = Mathf.Clamp(lightingMode, 0, GameSettings.HdrpBakedLighting);
             if (!GameSettings.HardwareLightingPlatform && lightingMode is GameSettings.RealtimeRayTracing or GameSettings.PathTracing)
                 lightingMode = 0;
+            if (!Enum.IsDefined(typeof(MapWeather), weather)) weather = MapWeather.Clear;
+            if (timeMinutes < 0)
+            {
+                timeMinutes = timeOfDay switch { 1 => 420, 3 => 1110, 4 => 0, _ => Midday };
+                timeOfDay = 0;
+            }
+            timeMinutes = Mathf.Clamp(timeMinutes, 0, MinutesPerDay - 1);
             antiAliasing = (EdgeSmoothing)Mathf.Clamp((int)antiAliasing, 0, (int)EdgeSmoothing.SMAAWithMSAA4);
             lodPercent = Mathf.Clamp(lodPercent, 50, 150);
             if (frameRate != -1) frameRate = Mathf.Clamp(frameRate, 30, 120);
@@ -71,6 +84,8 @@ namespace IVUnity.ECS
         public const int HdrpBakedLighting = 5;
         public static bool IsHardwareLighting(int mode) =>
             (mode is RealtimeRayTracing or PathTracing) && HardwareLightingPlatform;
+        public static bool SupportsEnvironmentSettings(int mode) =>
+            mode == 0 || IsHardwareLighting(mode);
         public static bool HardwareLightingPlatform
         {
             get

@@ -93,6 +93,14 @@ namespace IVUnity.ECS.UI
                     2 => FunlandLightingBindings.Available ? "光追烘焙版" : "光追烘焙版（缺少数据）",
                     _ => "实时太阳光"
                 }) + (GameSettings.LightingRestartRequired ? "（重启后生效）" : "")).name = "settings-lighting-mode";
+            var weather = new[] { "晴朗", "多云", "雾天", "晴空", "晴间多云" };
+            bool EnvironmentEnabled() => GameSettings.SupportsEnvironmentSettings(GameSettings.ActiveLightingMode);
+            Choice(worldRows, "天气", new[] { 3, 0, 4, 1, 2 }, () => (int)Options.weather,
+                v => Options.weather = (MapWeather)v, v => EnvironmentEnabled() ? weather[v] : "跟随烘焙光照",
+                EnvironmentEnabled).name = "settings-weather";
+            Range(worldRows, "时间", 0, DisplayOptions.MinutesPerDay - 1, () => Options.timeMinutes,
+                v => Options.timeMinutes = v, v => EnvironmentEnabled() ? $"{v / 60:00}:{v % 60:00}" : "跟随烘焙光照",
+                EnvironmentEnabled, deferApply: true).name = "settings-time";
             Choice(displayRows, "实时阴影", new[]{0,1,2}, () => Options.shadows, v => Options.shadows = v, v => shadows[v],
                 () => GameSettings.ActiveLightingMode is 0 or GameSettings.HdrpBakedLighting);
             var aa = new[]{"关闭","FXAA","SMAA","MSAA 2×","MSAA 4×","SMAA + 4×"};
@@ -112,7 +120,8 @@ namespace IVUnity.ECS.UI
 
         private static string OnOff(int v) => v == 0 ? "关闭" : "开启";
 
-        private void Range(VisualElement parent, string caption, int min, int max, Func<int> read, Action<int> write, Func<int,string> format)
+        private VisualElement Range(VisualElement parent, string caption, int min, int max, Func<int> read,
+            Action<int> write, Func<int,string> format, Func<bool> enabled = null, bool deferApply = false)
         {
             var row = new VisualElement();
             row.AddToClassList("settings-row");
@@ -128,19 +137,43 @@ namespace IVUnity.ECS.UI
             var slider = new SliderInt(min, max) { fill = true, tooltip = caption };
             slider.AddToClassList("settings-slider");
             row.Add(slider);
+            var deferred = deferApply ? row.schedule.Execute(ApplyDeferred) : null;
+            deferred?.Pause();
+            void ApplyDeferred()
+            {
+                if (!slider.enabledInHierarchy || slider.value == read()) return;
+                write(slider.value);
+                GameSettings.Save();
+            }
             slider.RegisterValueChangedCallback(e =>
             {
+                if (deferred != null)
+                {
+                    reading.text = format(e.newValue);
+                    deferred.ExecuteLater(180);
+                    return;
+                }
                 write(e.newValue);
                 GameSettings.Apply();
                 saveAfterInput.ExecuteLater(350);
             });
-            slider.RegisterCallback<PointerCaptureOutEvent>(_ => GameSettings.Flush(), TrickleDown.TrickleDown);
+            slider.RegisterCallback<PointerCaptureOutEvent>(_ =>
+            {
+                if (deferred == null) GameSettings.Flush();
+                else
+                {
+                    deferred.Pause();
+                    ApplyDeferred();
+                }
+            }, TrickleDown.TrickleDown);
             refreshRows.Add(() =>
             {
                 int value = read();
                 slider.SetValueWithoutNotify(value);
                 reading.text = format(value);
+                slider.SetEnabled(enabled == null || enabled());
             });
+            return row;
         }
 
         private VisualElement Choice(VisualElement parent, string caption, int[] values, Func<int> read, Action<int> write,

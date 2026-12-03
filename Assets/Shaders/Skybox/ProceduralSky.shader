@@ -6,6 +6,11 @@ Shader "Skybox/ProceduralSky"
         _SunIntensity      ("Sun Intensity",        Range(1, 40))       = 20
         [HideInInspector] _BakedSunDirection ("Baked Sun Direction", Vector) = (0,0,0,0)
         [HideInInspector] _BakeSkyRadiance ("Bake Sky Radiance", Float) = 0
+        [HideInInspector] _WeatherOvercast ("Weather Overcast", Float) = 0
+        [HideInInspector] _SkyCapture ("Sky Capture", Float) = 0
+        [HideInInspector] _SkyFaceForward ("Sky Face Forward", Vector) = (0,0,1,0)
+        [HideInInspector] _SkyFaceRight ("Sky Face Right", Vector) = (1,0,0,0)
+        [HideInInspector] _SkyFaceUp ("Sky Face Up", Vector) = (0,1,0,0)
         _AtmoDensity       ("Atmosphere Density",   Range(0.5, 3.0))    = 1.0
         _MieStrength       ("Mie (Haze)",           Range(0.001, 0.05)) = 0.021
         _MieAnisotropy     ("Mie Anisotropy",       Range(0.0, 0.99))   = 0.76
@@ -42,7 +47,6 @@ Shader "Skybox/ProceduralSky"
         {
             "RenderType"     = "Background"
             "Queue"          = "Background"
-            "RenderPipeline" = "UniversalPipeline"
             "PreviewType"    = "Skybox"
         }
 
@@ -66,10 +70,16 @@ Shader "Skybox/ProceduralSky"
             #include "SkyboxClouds.hlsl"
             float4 _BakedSunDirection;
             float _BakeSkyRadiance;
+            float _WeatherOvercast;
+            float _SkyCapture;
+            float4 _SkyFaceForward;
+            float4 _SkyFaceRight;
+            float4 _SkyFaceUp;
 
             struct Attributes
             {
                 float4 positionOS : POSITION;
+                uint vertexID : SV_VertexID;
             };
 
             struct Varyings
@@ -81,6 +91,14 @@ Shader "Skybox/ProceduralSky"
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
+                if (_SkyCapture > 0.5)
+                {
+                    float2 uv = GetFullScreenTriangleTexCoord(IN.vertexID);
+                    OUT.positionCS = GetFullScreenTriangleVertexPosition(IN.vertexID);
+                    OUT.viewDir = _SkyFaceForward.xyz + _SkyFaceRight.xyz * (uv.x * 2 - 1)
+                        + _SkyFaceUp.xyz * (1 - uv.y * 2);
+                    return OUT;
+                }
                 OUT.positionCS = TransformObjectToHClip(IN.positionOS.xyz);
                 OUT.viewDir    = mul((float3x3)UNITY_MATRIX_M, IN.positionOS.xyz);
                 return OUT;
@@ -92,7 +110,7 @@ Shader "Skybox/ProceduralSky"
                 float3 sunDir  = normalize(_BakedSunDirection.w > 0 ? _BakedSunDirection.xyz : _MainLightPosition.xyz);
                 float sunAltitude = sunDir.y;
                 bool bakeSky = _BakeSkyRadiance > 0.5;
-                float skyTime = bakeSky ? 0.0 : _Time.y;
+                float skyTime = bakeSky || _SkyCapture > 0.5 ? 0.0 : _Time.y;
 
                 AtmosphereResult atmo = ComputeFullAtmosphere(viewDir, sunDir,
                     _SunIntensity, _AtmoDensity, _MieStrength,
@@ -131,9 +149,11 @@ Shader "Skybox/ProceduralSky"
                 {
                     float3 sunDisc = ComputeSunDisc(viewDir, sunDir,
                         _SunDiscSize, _SunGlowIntensity);
-                    skyColor += sunDisc * skyFade;
+                    skyColor += sunDisc * skyFade * (1.0 - _WeatherOvercast);
                 }
 
+                float grey = dot(skyColor, float3(0.2126, 0.7152, 0.0722));
+                skyColor = lerp(skyColor, grey * float3(0.88, 0.94, 1.0), _WeatherOvercast);
                 skyColor *= _Exposure;
                 if (bakeSky) return half4(skyColor, 1.0);
 
