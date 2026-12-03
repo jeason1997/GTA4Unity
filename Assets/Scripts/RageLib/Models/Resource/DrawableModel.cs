@@ -60,9 +60,7 @@ namespace RageLib.Models.Resource
         private uint ContainerSize { get; set; }       // Container size in quadwords
         private uint ContainerType { get; set; }       // Container type identifier
 
-        // Light attributes collection (CSimpleCollection<LightAttrs>)
-        private uint LightAttrsPointer { get; set; }   // Pointer to light attributes
-        private uint LightAttrsCount { get; set; }     // Number of light attributes
+        public DrawableLight[] Lights { get; private set; } = Array.Empty<DrawableLight>();
 
         public void ReadData(BinaryReader br)
         {
@@ -143,8 +141,17 @@ namespace RageLib.Models.Resource
             ContainerType = br.ReadUInt32();
 
             // Collection<LightAttrs>
-            LightAttrsPointer = br.ReadUInt32();
-            LightAttrsCount = br.ReadUInt32();
+            uint lightPointer = br.ReadUInt32();
+            int lightCount = br.ReadUInt16();
+            int lightCapacity = br.ReadUInt16();
+            long lightOffset = lightPointer & 0x0fffffff;
+            if (lightPointer >> 28 == 5 && lightOffset > 0 && lightCount > 0 && lightCount <= lightCapacity &&
+                lightOffset + lightCount * DrawableLight.RecordSize <= br.BaseStream.Length)
+            {
+                br.BaseStream.Position = lightOffset;
+                Lights = new DrawableLight[lightCount];
+                for (int i = 0; i < lightCount; i++) Lights[i] = new DrawableLight(br);
+            }
 
             // The data follows:
 

@@ -86,6 +86,18 @@ namespace IVUnity.ECS
                         prepared = flatBuffer;
                     }
 
+                    entry.Lights = ModelLoader.GetLights(result.ModelFile);
+                    entry.StripLights = StreamedLight.FindStrips(prepared, ref entry.Lights);
+                    bool[] nightEmission = null;
+                    if (entry.StripLights is { Length: > 0 })
+                    {
+                        nightEmission = new bool[prepared.Count];
+                        foreach (var strip in entry.StripLights)
+                            if (strip.NightOnly) nightEmission[strip.SubMesh] = true;
+                        foreach (var strip in entry.StripLights)
+                            if (!strip.NightOnly) nightEmission[strip.SubMesh] = false;
+                    }
+
                     var subs = new SubMeshRef[prepared.Count];
                     for (int i = 0; i < prepared.Count; i++)
                     {
@@ -142,7 +154,8 @@ namespace IVUnity.ECS
                                 var embedded = diffuseResolved ? f.Material.mainTex.GetUnityTexture() : null;
                                 var normal = normalResolved ? f.Material.normalTex.GetUnityTexture() : null;
                                 var specular = specularResolved && !hardwareMaterials ? f.Material.specularTex.GetUnityTexture() : null;
-                                mat = MaterialResolver.Build(f.Material.shaderName, embedded, normal, specular);
+                                mat = MaterialResolver.Build(f.Material.shaderName, embedded, normal, specular,
+                                    nightEmission?[i] == true);
                             }
                         }
 

@@ -32,6 +32,8 @@ namespace IVUnity.ECS
     {
         public ModelLoadState State;
         public SubMeshRef[] SubMeshes;
+        public RageLib.Models.Resource.DrawableLight[] Lights;
+        internal StreamedLight[] StripLights;
         public int RefCount;
         public float LastUsedTime;
         // Number of consecutive Failed states we've evicted-and-retried. Capped by

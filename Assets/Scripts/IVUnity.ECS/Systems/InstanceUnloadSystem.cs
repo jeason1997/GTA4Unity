@@ -40,6 +40,7 @@ namespace IVUnity.ECS
                 float unloadTime = UnityEngine.Time.realtimeSinceStartup;
                 for (int i = 0; i < entities.Length; i++)
                 {
+                    ecb.RemoveComponent<StreamedLight>(entities[i]);
                     if (EntityManager.HasBuffer<Child>(entities[i]))
                     {
                         var children = EntityManager.GetBuffer<Child>(entities[i]);

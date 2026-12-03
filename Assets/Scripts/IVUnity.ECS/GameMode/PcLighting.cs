@@ -81,9 +81,28 @@ namespace IVUnity.ECS.GameMode
             previousDynamicResolution = camera.allowDynamicResolution;
             previousHdrpDynamicResolution = cameraData.allowDynamicResolution;
             geometry.SetSky(sky, displayedSky);
+            RenderPipelineManager.beginContextRendering += PrepareLensFlareOcclusion;
 #if UNITY_EDITOR
             RenderPipelineManager.endContextRendering += PreserveSharedEditorTextures;
 #endif
+        }
+
+        private static void PrepareLensFlareOcclusion(ScriptableRenderContext context,
+            System.Collections.Generic.List<Camera> cameras)
+        {
+            if (RenderPipelineManager.currentPipeline is not HDRenderPipeline) return;
+
+            // URP configures the shared SRP flare buffer for a single raster sample.
+            // HDRP's temporal merge writes to it as a UAV and needs the full sample history.
+            const int historySamples = 8;
+            LensFlareCommonSRP.mergeNeeded = 1;
+            LensFlareCommonSRP.maxLensFlareWithOcclusionTemporalSample = historySamples;
+            if (!LensFlareCommonSRP.IsOcclusionRTCompatible()) return;
+            var texture = LensFlareCommonSRP.occlusionRT?.rt;
+            if (texture != null && texture.enableRandomWrite && texture.height == historySamples + 1) return;
+
+            LensFlareCommonSRP.Dispose();
+            LensFlareCommonSRP.Initialize();
         }
 
 #if UNITY_EDITOR
@@ -182,7 +201,7 @@ namespace IVUnity.ECS.GameMode
         private static Cubemap CaptureWeatherSky(Material material, bool radiance)
         {
             // Draw the same procedural sky into cubemap faces without switching the active pipeline.
-            const int size = 256;
+            int size = radiance ? 256 : 512;
             var format = radiance ? GraphicsFormat.R16G16B16A16_SFloat : GraphicsFormat.R8G8B8A8_SRGB;
             var cube = new Cubemap(size, format, TextureCreationFlags.None);
             var face = RenderTexture.GetTemporary(new RenderTextureDescriptor(size, size, format, 0));
@@ -255,6 +274,7 @@ namespace IVUnity.ECS.GameMode
 
         public void Dispose()
         {
+            RenderPipelineManager.beginContextRendering -= PrepareLensFlareOcclusion;
 #if UNITY_EDITOR
             RenderPipelineManager.endContextRendering -= PreserveSharedEditorTextures;
 #endif

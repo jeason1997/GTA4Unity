@@ -22,6 +22,27 @@ namespace IVUnity.Resolver
         private static readonly Dictionary<MaterialKey, Material> cache =
             new Dictionary<MaterialKey, Material>(MaterialKey.Comparer);
         private static readonly object cacheLock = new object();
+        private static readonly Dictionary<Material, Color> nightMaterials = new();
+        private static bool nightEmissionEnabled;
+
+        public static void SetNightEmission(bool enabled)
+        {
+            if (nightEmissionEnabled == enabled) return;
+            nightEmissionEnabled = enabled;
+            foreach (var entry in nightMaterials)
+                if (entry.Key != null) ApplyNightEmission(entry.Key, entry.Value);
+        }
+
+        private static void ApplyNightEmission(Material material, Color emission)
+        {
+            if (material.HasProperty("_NightFixtureEmission"))
+            {
+                material.SetFloat("_NightFixtureEmission", nightEmissionEnabled ? 1f : 0f);
+                return;
+            }
+            material.SetColor("_EmissiveColor", nightEmissionEnabled ? emission : Color.black);
+            material.SetColor("_BaseColor", nightEmissionEnabled ? new Color(0f, 0f, 0f, 1f) : Color.white);
+        }
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
         private static readonly Unity.Profiling.ProfilerMarker CreateHardwareMaterial = new("GTA4.CreateMapHdrpMaterial");
         private static readonly Unity.Profiling.ProfilerMarker CloneHardwareMaterial = new("GTA4.CloneMapHdrpMaterial");
@@ -51,20 +72,31 @@ namespace IVUnity.Resolver
             var txdParents = dataLoader.ideLoader?.txdParents;
             TxdStore = new TxdStore(dataLoader.gameFiles, txdParents);
             IsActive = true;
-            lock (cacheLock) cache.Clear();
+            lock (cacheLock)
+            {
+                cache.Clear();
+                nightMaterials.Clear();
+            }
         }
 
         public static void Reset()
         {
             IsActive = false;
             TxdStore = null;
-            lock (cacheLock) cache.Clear();
+            lock (cacheLock)
+            {
+                cache.Clear();
+                nightMaterials.Clear();
+            }
             loggedMissing.Clear();
         }
 
-        public static Material Build(string shaderName, Texture2D mainTex, Texture2D normalTex, Texture2D specularTex)
+        public static Material Build(string shaderName, Texture2D mainTex, Texture2D normalTex, Texture2D specularTex,
+            bool nightFixture = false)
         {
-            var key = new MaterialKey(shaderName, mainTex, normalTex, specularTex);
+            nightFixture |= shaderName == "gta_emissivenight" || shaderName == "GTA IV/gta_emissivenight";
+            var key = new MaterialKey(nightFixture ? shaderName + ":night-fixture" : shaderName,
+                mainTex, normalTex, specularTex);
 
             lock (cacheLock)
             {
@@ -72,16 +104,19 @@ namespace IVUnity.Resolver
 
                 var shader = ResolveShader(shaderName);
                 var mat = BuildHardwareMaterial(shader, mainTex, normalTex);
-                if (mat != null)
+                if (mat == null)
                 {
-                    cache[key] = mat;
-                    return mat;
+                    mat = new Material(shader) { enableInstancing = true };
+                    if (mainTex     != null) mat.SetTexture("_MainTex", mainTex);
+                    if (normalTex   != null) mat.SetTexture("_BumpMap", normalTex);
+                    if (specularTex != null) mat.SetTexture("_SpecTex", specularTex);
                 }
-                mat = new Material(shader);
-                mat.enableInstancing = true;
-                if (mainTex     != null) mat.SetTexture("_MainTex", mainTex);
-                if (normalTex   != null) mat.SetTexture("_BumpMap", normalTex);
-                if (specularTex != null) mat.SetTexture("_SpecTex", specularTex);
+                if (nightFixture && (mat.HasProperty("_NightFixtureEmission") || mat.HasProperty("_EmissiveColor")))
+                {
+                    var emission = mat.HasProperty("_EmissiveColor") ? mat.GetColor("_EmissiveColor") : Color.black;
+                    nightMaterials.Add(mat, emission);
+                    ApplyNightEmission(mat, emission);
+                }
                 cache[key] = mat;
                 return mat;
             }

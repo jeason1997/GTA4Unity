@@ -86,6 +86,8 @@ namespace IVUnity.ECS
             (mode is RealtimeRayTracing or PathTracing) && HardwareLightingPlatform;
         public static bool SupportsEnvironmentSettings(int mode) =>
             mode == 0 || IsHardwareLighting(mode);
+        internal static bool NightLightsEnabled => Current != null && SupportsEnvironmentSettings(ActiveLightingMode) &&
+            (Current.timeMinutes < 6 * 60 || Current.timeMinutes >= 18 * 60);
         public static bool HardwareLightingPlatform
         {
             get

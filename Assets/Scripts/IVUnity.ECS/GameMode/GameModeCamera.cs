@@ -23,6 +23,7 @@ namespace IVUnity.ECS.GameMode
         private int previousFrameRate;
         private AnisotropicFiltering previousFiltering;
         private MapEnvironment environment;
+        private StreamedMapLights mapLights;
         private readonly MapBakedLighting bakedLighting = new MapBakedLighting();
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
         private PcLighting pcLighting;
@@ -37,6 +38,7 @@ namespace IVUnity.ECS.GameMode
             previousFiltering = QualitySettings.anisotropicFiltering;
             appliedWidth = 0;
             environment = new MapEnvironment();
+            mapLights = new StreamedMapLights();
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             if (GameSettings.IsHardwareLighting(GameSettings.StartupLightingMode))
                 pcLighting = new PcLighting(gameCamera);
@@ -57,6 +59,7 @@ namespace IVUnity.ECS.GameMode
         private void ApplySettings()
         {
             var settings = GameSettings.Current;
+            Resolver.MaterialResolver.SetNightEmission(GameSettings.NightLightsEnabled);
             int lightingMode = GameSettings.ActiveLightingMode;
             if (environment.Apply(lightingMode, settings))
             {
@@ -104,6 +107,8 @@ namespace IVUnity.ECS.GameMode
 
         private void OnDisable()
         {
+            mapLights?.Dispose();
+            mapLights = null;
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             pcLighting?.Dispose();
             pcLighting = null;
@@ -146,6 +151,7 @@ namespace IVUnity.ECS.GameMode
             transform.position = target.Position;
             transform.rotation = target.Rotation;
             bakedLighting.Update(transform.position);
+            mapLights.Update(world, transform.position, transform.forward);
         }
     }
 }

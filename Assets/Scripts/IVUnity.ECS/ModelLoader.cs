@@ -173,6 +173,14 @@ namespace IVUnity.ECS
             return embedded == null ? null : new[] { embedded };
         }
 
+        internal static RageLib.Models.Resource.DrawableLight[] GetLights(IModelFile model) => model switch
+        {
+            ModelFile drawable => drawable.File.Data.Lights,
+            ModelFragTypeFile fragment => fragment.File.Data.Drawable.Lights,
+            WddSingleEntry entry => entry.Lights,
+            _ => Array.Empty<RageLib.Models.Resource.DrawableLight>()
+        };
+
         private static IModelFile OpenModelByExtension(ModelCatalog.Entry entry, byte[] data, out string reason)
         {
             reason = null;
@@ -263,6 +271,7 @@ namespace IVUnity.ECS
         {
             private readonly ModelDictionaryFile _dict;
             private readonly int _index;
+            public RageLib.Models.Resource.DrawableLight[] Lights => _dict.File.Data.Entries[_index].Lights;
 
             public WddSingleEntry(ModelDictionaryFile dict, int index)
             {

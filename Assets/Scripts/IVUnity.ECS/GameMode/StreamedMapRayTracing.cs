@@ -123,7 +123,10 @@ namespace IVUnity.ECS.GameMode
             exposure.fixedExposure.Override(0);
             exposure.compensation.Override(0);
             rayTracingProfile.Add<Tonemapping>().mode.Override(TonemappingMode.None);
-            rayTracingProfile.Add<Bloom>().intensity.Override(0);
+            var bloom = rayTracingProfile.Add<Bloom>();
+            bloom.intensity.Override(GameSettings.NightLightsEnabled ? .24f : 0f);
+            bloom.threshold.Override(.88f);
+            bloom.scatter.Override(.55f);
             rayTracingProfile.Add<Fog>().enabled.Override(false);
             var ao = rayTracingProfile.Add<ScreenSpaceAmbientOcclusion>(true);
             ao.intensity.Override(1.65f);
@@ -163,7 +166,8 @@ namespace IVUnity.ECS.GameMode
 #endif
             cameraData.customRenderingSettings = true;
             foreach (var field in new[] { FrameSettingsField.RayTracing, FrameSettingsField.SSGI, FrameSettingsField.SSAO,
-                FrameSettingsField.Postprocess, FrameSettingsField.ExposureControl, FrameSettingsField.ShadowMaps })
+                FrameSettingsField.Postprocess, FrameSettingsField.ExposureControl, FrameSettingsField.ShadowMaps,
+                FrameSettingsField.LensFlareDataDriven, FrameSettingsField.Bloom })
             {
                 cameraData.renderingPathCustomFrameSettings.SetEnabled(field, true);
                 cameraData.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)field] = true;
@@ -203,6 +207,8 @@ namespace IVUnity.ECS.GameMode
             fog.meanFreePath.Override(environment.FogDistance > 0f ? environment.FogDistance : 400f);
             fog.baseHeight.Override(60f);
             fog.maximumHeight.Override(130f);
+            rayTracingProfile.TryGet<Bloom>(out var bloom);
+            bloom.intensity.Override(GameSettings.NightLightsEnabled ? .24f : 0f);
         }
 
         private void BuildForCamera(ScriptableRenderContext context, Camera renderingCamera)

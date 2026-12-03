@@ -3,6 +3,7 @@ Shader "GTA IV/gta_emissive"
     Properties
     {
         [HideInInspector] _StippleAlpha ("Stipple Alpha", Float) = 1
+        [HideInInspector] _NightFixtureEmission ("Night Fixture Emission", Float) = 1
         _MainTex ("Diffuse", 2D) = "white" {}
     }
     SubShader
@@ -35,6 +36,7 @@ Shader "GTA IV/gta_emissive"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
 
             CBUFFER_START(UnityPerMaterial)
+            float _NightFixtureEmission;
             float _StippleAlpha;
             CBUFFER_END
 
@@ -53,7 +55,9 @@ Shader "GTA IV/gta_emissive"
                 GTA_StippleClip(i.positionCS.xy, _StippleAlpha);
                 half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv);
                 clip(tex.a - 0.5);
-                half3 color = GTA_ApplyFog(tex.rgb, i.fogFactor);
+                half3 surface = _NightFixtureEmission > 0.5 ? tex.rgb :
+                    GTA_Lighting(tex.rgb, normalize(i.normalWS), i.positionWS);
+                half3 color = GTA_ApplyFog(surface, i.fogFactor);
                 return half4(color, 1);
             }
             ENDHLSL
@@ -77,6 +81,7 @@ Shader "GTA IV/gta_emissive"
             #include "Include/GTA_Stipple.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
+            float _NightFixtureEmission;
             float _StippleAlpha;
             CBUFFER_END
 

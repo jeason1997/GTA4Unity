@@ -150,6 +150,14 @@ namespace IVUnity.ECS
 
                 entry.RefCount++;
                 entry.LastUsedTime = UnityEngine.Time.realtimeSinceStartup;
+                if (!isLodOrSlod && (entry.Lights is { Length: > 0 } || entry.StripLights is { Length: > 0 }))
+                {
+                    var lights = EntityManager.AddBuffer<StreamedLight>(root);
+                    if (entry.Lights != null)
+                        foreach (var light in entry.Lights) lights.Add(new StreamedLight { Value = light });
+                    if (entry.StripLights != null)
+                        foreach (var strip in entry.StripLights) lights.Add(strip);
+                }
 
                 EntityManager.SetSharedComponent(root, new StreamingState { Value = StreamingStateValue.Loaded });
 
