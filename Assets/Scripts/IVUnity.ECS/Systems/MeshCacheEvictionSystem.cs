@@ -35,12 +35,15 @@ namespace IVUnity.ECS
         private const float FailedRetrySeconds    = 5f;
         private const float LoadingTimeoutSeconds = 60f;
         private const int   MaxFailureRetries     = 3;
+        private const int   DxrEvictionsPerFrame   = 16;
+        private static readonly Unity.Profiling.ProfilerMarker EvictMeshes = new("GTA4.EvictStreamedMeshes");
 
         private MeshCache cache;
         private EntitiesGraphicsSystem graphics;
         private float lastTick;
         private readonly List<uint> toRemove = new List<uint>();
         private readonly List<uint> toReset  = new List<uint>();
+        private readonly Queue<uint> dxrEvictions = new();
 
         public void Configure(MeshCache cache) { this.cache = cache; }
 
@@ -49,6 +52,26 @@ namespace IVUnity.ECS
             if (cache == null) return;
 
             float now = UnityEngine.Time.realtimeSinceStartup;
+            if (dxrEvictions.Count > 0)
+            {
+                using var release = EvictMeshes.Auto();
+                int budget = System.Math.Min(DxrEvictionsPerFrame, dxrEvictions.Count);
+                var store = MaterialResolver.IsActive ? MaterialResolver.TxdStore : null;
+                for (int i = 0; i < budget; i++)
+                {
+                    uint hash = dxrEvictions.Peek();
+                    if (!cache.TryGet(hash, out var entry) || entry.RefCount != 0 ||
+                        entry.State != ModelLoadState.Loaded || now - entry.LastUsedTime < LruKeepAliveSeconds)
+                    {
+                        dxrEvictions.Dequeue();
+                        continue;
+                    }
+                    if (store != null && !store.TryRelease(entry.TxdChain, now)) break;
+                    entry.TxdChain = null;
+                    dxrEvictions.Dequeue();
+                    RemoveEntry(hash, entry, null);
+                }
+            }
             if (now - lastTick < TickIntervalSeconds) return;
             lastTick = now;
 
@@ -61,6 +84,8 @@ namespace IVUnity.ECS
             toRemove.Clear();
             toReset.Clear();
             int loadedEvictions = 0, failedRetries = 0, loadingResets = 0, failedGiveUp = 0;
+            bool spreadEvictions = GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode);
+            bool enqueueDxrEvictions = spreadEvictions && dxrEvictions.Count == 0;
 
             foreach (var kv in cache.All)
             {
@@ -71,7 +96,10 @@ namespace IVUnity.ECS
                 switch (e.State)
                 {
                     case ModelLoadState.Loaded when age >= LruKeepAliveSeconds:
-                        toRemove.Add(kv.Key); loadedEvictions++; break;
+                        if (enqueueDxrEvictions) dxrEvictions.Enqueue(kv.Key);
+                        if (!spreadEvictions) toRemove.Add(kv.Key);
+                        if (enqueueDxrEvictions || !spreadEvictions) loadedEvictions++;
+                        break;
 
                     // Capped retry: reset state in place (don't remove the entry — that
                     // would zero FailureCount via GetOrCreate, defeating the cap). After
@@ -95,24 +123,12 @@ namespace IVUnity.ECS
 
             var v2Store = MaterialResolver.IsActive ? MaterialResolver.TxdStore : null;
 
-            foreach (var hash in toRemove)
+            using (EvictMeshes.Auto())
             {
-                if (!cache.TryGet(hash, out var entry)) continue;
-                if (entry.SubMeshes != null)
+                foreach (var hash in toRemove)
                 {
-                    foreach (var sub in entry.SubMeshes)
-                    {
-                        if (sub.MeshId.value != 0) graphics.UnregisterMesh(sub.MeshId);
-                        // Materials are intentionally kept registered — both V1 (string-name
-                        // shared) and V2 (texture-ref deduped) reuse them across models.
-                    }
+                    if (cache.TryGet(hash, out var entry)) RemoveEntry(hash, entry, v2Store);
                 }
-                if (entry.TxdChain != null && v2Store != null)
-                {
-                    v2Store.Release(entry.TxdChain);
-                    entry.TxdChain = null;
-                }
-                cache.Remove(hash);
             }
 
             foreach (var hash in toReset)
@@ -129,11 +145,29 @@ namespace IVUnity.ECS
                 // FailureCount preserved — already incremented on the failure itself.
             }
 
-            int total = toRemove.Count + toReset.Count;
+            int total = loadedEvictions + loadingResets + toReset.Count;
             if (total > 0 || failedGiveUp > 0)
             {
                 Debug.Log($"[Eviction] {total} cycled (loaded-evict={loadedEvictions} failed-retry={failedRetries} loading-reset={loadingResets}) | give-up={failedGiveUp}");
             }
+        }
+
+        private void RemoveEntry(uint hash, ModelCacheEntry entry, TxdStore store)
+        {
+            if (entry.SubMeshes != null)
+            {
+                foreach (var sub in entry.SubMeshes)
+                {
+                    if (sub.MeshId.value != 0) graphics.UnregisterMesh(sub.MeshId);
+                    // Materials are shared and remain registered across cache entries.
+                }
+            }
+            if (entry.TxdChain != null && store != null)
+            {
+                store.Release(entry.TxdChain);
+                entry.TxdChain = null;
+            }
+            cache.Remove(hash);
         }
     }
 }

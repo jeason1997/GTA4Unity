@@ -41,9 +41,9 @@ namespace RageLib.Models
             File.Open(stream);
         }
 
-        public ModelNode GetModel(TextureFile[] textures)
+        public ModelNode GetModel(TextureFile[] textures, bool scheduleJobs = true)
         {
-            return ModelGenerator.GenerateModel(File.Data, textures);
+            return ModelGenerator.GenerateModel(File.Data, textures, scheduleJobs);
         }
 
         public int ModelsInDictionary

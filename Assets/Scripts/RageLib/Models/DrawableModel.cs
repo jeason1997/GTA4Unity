@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using IVUnity.ECS;
+using IVUnity.Resolver;
 using RageLib.Textures;
 using RageLib.Textures.Decoder;
 using RageLib.Textures.Resource;
@@ -189,6 +190,28 @@ public class RageMaterial
 [System.Serializable]
 public class RageUnityTexture
 {
+    private static readonly Unity.Profiling.ProfilerMarker UploadTexture = new("GTA4.UploadMapTexture");
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Texture2D, object> OpaqueTextures = new();
+    private static readonly object OpaqueMarker = new();
+
+    internal static bool IsVerifiedOpaque(Texture2D texture) =>
+        texture != null && OpaqueTextures.TryGetValue(texture, out _);
+
+    private static bool HasOpaqueBc1Blocks(NativeArray<byte> data)
+    {
+        if (data.Length == 0 || data.Length % 8 != 0) return false;
+        var blocks = MemoryMarshal.Cast<byte, ulong>(data.AsReadOnlySpan());
+        for (int i = 0; i < blocks.Length; i++)
+        {
+            ulong block = blocks[i];
+            // In BC1's three-color mode, selector 3 supplies transparent black.
+            if ((ushort)block <= (ushort)(block >> 16) &&
+                (block & (block >> 1) & 0x5555555500000000UL) != 0)
+                return false;
+        }
+        return true;
+    }
+
     public RageUnityTexture(int width, int height, TextureFormat format, bool mipChain)
     {
         this.width = width;
@@ -228,6 +251,7 @@ public class RageUnityTexture
     {
         if (cached != null) return cached;
 
+        using var upload = UploadTexture.Auto();
         bool decodeBlocks = textureFile != null &&
                             (format == TextureFormat.DXT1 || format == TextureFormat.DXT5) &&
                             !SystemInfo.SupportsTextureFormat(format);
@@ -267,6 +291,9 @@ public class RageUnityTexture
                 if (rageTextureType == TextureType.DXT3)
                     TextureDecoder.ConvertDXT3ToDXT5(native);
                 texture.LoadRawTextureData(native);
+                if (format == TextureFormat.DXT1 &&
+                    MaterialResolver.UsesHardwareMaterials && HasOpaqueBc1Blocks(native))
+                    OpaqueTextures.Add(texture, OpaqueMarker);
             }
         }
 
@@ -338,13 +365,16 @@ public class RageUnityTexture
             if (validMipCount < 2) return false;
 
             texture = new Texture2D(width, height, format, validMipCount, false);
+            bool opaque = format == TextureFormat.DXT1 && MaterialResolver.UsesHardwareMaterials;
             for (int mip = 0; mip < validMipCount; mip++)
             {
                 using var data = textureFile.GetTextureDataNative(level + mip, Allocator.TempJob);
                 if (rageTextureType == TextureType.DXT3)
                     TextureDecoder.ConvertDXT3ToDXT5(data);
                 texture.SetPixelData(data, mip);
+                if (opaque) opaque = HasOpaqueBc1Blocks(data);
             }
+            if (opaque) OpaqueTextures.Add(texture, OpaqueMarker);
             texture.Apply(false, true);
         }
         else

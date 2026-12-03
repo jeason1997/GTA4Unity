@@ -17,8 +17,12 @@ using Object = UnityEngine.Object;
 
 internal static class Gta4DxrCheck
 {
+    private static Bounds FunlandBakeBounds(Camera camera) =>
+        new(camera.transform.position + camera.transform.forward * 16, new Vector3(80, 32, 66));
+
     public static void Run()
     {
+        bool bakeHdrp = Array.IndexOf(Environment.GetCommandLineArgs(), "-gta4FunlandHdrpBake") >= 0;
         Debug.Log($"GTA4_DXR device={SystemInfo.graphicsDeviceType} gpu={SystemInfo.graphicsDeviceName} supported={SystemInfo.supportsRayTracing}");
         if (!SystemInfo.supportsRayTracing || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D12)
             throw new InvalidOperationException("DX12 hardware ray tracing is required.");
@@ -78,7 +82,7 @@ internal static class Gta4DxrCheck
         var target = new RenderTexture(1280, 800, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
         camera.targetTexture = target;
         sourceSky.SetFloat("_BakeSkyRadiance", 0);
-        Capture(camera, "URP-Offline", 2);
+        if (!bakeHdrp) Capture(camera, "URP-Offline", 2);
         sourceSky.SetFloat("_BakeSkyRadiance", 1);
         if (Array.IndexOf(Environment.GetCommandLineArgs(), "-gta4FunlandDaylightBake") >= 0)
         {
@@ -142,7 +146,7 @@ internal static class Gta4DxrCheck
             hdriSky.hdriSky.Override(displaySky);
             // Match the displayed procedural sky at the locked URP reference camera.
             // This exposure affects only the camera background. The radiance cube supplies GI.
-            hdriSky.exposure.Override(Mathf.Log(1.2f, 2) + 0.30f);
+            hdriSky.exposure.Override(bakeHdrp ? 0.563f : Mathf.Log(1.2f, 2) + 0.30f);
             profile.Add<Fog>().enabled.Override(false);
             var bloom = profile.Add<Bloom>();
             bloom.intensity.Override(0);
@@ -170,12 +174,13 @@ internal static class Gta4DxrCheck
             path.enable.Override(false);
 
             var materials = new Dictionary<Material, Material>();
+            var mapLit = bakeHdrp ? Resources.Load<Material>("PcLighting/MapLit") : null;
             foreach (var renderer in renderers)
             {
                 var original = renderer.sharedMaterial;
                 if (!materials.TryGetValue(original, out var lit))
                 {
-                    lit = new Material(Shader.Find("HDRP/Lit"));
+                    lit = mapLit != null ? new Material(mapLit) : new Material(Shader.Find("HDRP/Lit"));
                     lit.SetTexture("_BaseColorMap", original.GetTexture("_BaseMap"));
                     lit.SetFloat("_Smoothness", 0);
                     if (original.IsKeywordEnabled("_ALPHATEST_ON"))
@@ -196,6 +201,13 @@ internal static class Gta4DxrCheck
             if (activeExposure.mode.value != ExposureMode.Fixed)
                 throw new InvalidOperationException("The comparison camera must use fixed exposure.");
             Debug.Log($"GTA4_DXR hdrpSun={environment.intensity} visibleSkyEV={hdriSky.exposure.value} lightingSkyEV={lightingSky.exposure.value} exposure={activeExposure.fixedExposure.value}");
+            if (bakeHdrp)
+            {
+                profile.TryGet<VisualEnvironment>(out var visualEnvironment);
+                visualEnvironment.skyAmbientMode.Override(SkyAmbientMode.Static);
+                BakeHdrpFunland(camera, target, environment, lightingSky, entries, renderers, materials);
+                return;
+            }
             Capture(camera, "HDRP-RTGI-Off", 4);
             if (RenderPipelineManager.currentPipeline is not HDRenderPipeline pipeline || !pipeline.rayTracingSupported)
                 throw new InvalidOperationException("HDRP did not initialize hardware ray tracing.");
@@ -256,8 +268,7 @@ internal static class Gta4DxrCheck
             var materials = new Dictionary<(Texture texture, float cutoff), Material>();
             var originals = new Material[renderers.Count];
             var properties = new MaterialPropertyBlock();
-            var receivingArea = new Bounds(camera.transform.position + camera.transform.forward * 16,
-                new Vector3(42, 24, 42));
+            var receivingArea = FunlandBakeBounds(camera);
             var receivesLightmap = new bool[renderers.Count];
             for (int i = 0; i < renderers.Count; i++)
             {
@@ -337,6 +348,138 @@ internal static class Gta4DxrCheck
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene);
             AssetDatabase.DeleteAsset(folder);
+        }
+    }
+
+    private static void BakeHdrpFunland(Camera camera, RenderTexture target, Light sun, HDRISky lightingSky,
+        FunlandLightmaps.Entry[] sourceEntries, List<MeshRenderer> renderers, Dictionary<Material, Material> bakeMaterials)
+    {
+        const string scratch = "Assets/GTA4HdrpFunlandBakeScratch";
+        const string destination = "Assets/Resources/HdrpFunlandLightmaps";
+        if (AssetDatabase.IsValidFolder(scratch) || AssetDatabase.IsValidFolder(destination))
+            throw new InvalidOperationException("HDRP Funland bake requires an unused output and scratch directory.");
+        AssetDatabase.CreateFolder("Assets", "GTA4HdrpFunlandBakeScratch");
+        string output = scratch + "/Output";
+        AssetDatabase.CreateFolder(scratch, "Output");
+        try
+        {
+            int index = 0;
+            foreach (var material in bakeMaterials.Values)
+                AssetDatabase.CreateAsset(material, $"{scratch}/BakeSurface-{index++}.mat");
+            AssetDatabase.CreateAsset(lightingSky.hdriSky.value, scratch + "/Radiance.asset");
+            var skyProfile = ScriptableObject.CreateInstance<VolumeProfile>();
+            AssetDatabase.CreateAsset(skyProfile, scratch + "/StaticSky.asset");
+            var staticSky = skyProfile.Add<HDRISky>();
+            staticSky.hdriSky.Override(lightingSky.hdriSky.value);
+            staticSky.exposure.Override(lightingSky.exposure.value);
+            AssetDatabase.AddObjectToAsset(staticSky, skyProfile);
+            EditorUtility.SetDirty(skyProfile);
+            var sky = new GameObject("HDRP baked sky").AddComponent<StaticLightingSky>();
+            sky.profile = skyProfile;
+            sky.staticLightingSkyUniqueID = SkySettings.GetUniqueID<HDRISky>();
+
+            var receivingArea = FunlandBakeBounds(camera);
+            var receivers = new List<int>();
+            for (int i = 0; i < renderers.Count; i++)
+            {
+                var renderer = renderers[i];
+                renderer.SetPropertyBlock(null);
+                renderer.receiveGI = ReceiveGI.Lightmaps;
+                GameObjectUtility.SetStaticEditorFlags(renderer.gameObject, StaticEditorFlags.ContributeGI);
+                if (receivingArea.Intersects(renderer.bounds)) receivers.Add(i);
+                else renderer.scaleInLightmap = 0;
+            }
+            if (receivers.Count == 0) throw new InvalidOperationException("No HDRP lightmap receivers in the local bounds.");
+            var bake = new LightingSettings
+            {
+                bakedGI = true, realtimeGI = false, lightmapper = LightingSettings.Lightmapper.ProgressiveCPU,
+                lightmapMaxSize = 2048, lightmapResolution = 9, maxBounces = 3, directSampleCount = 64,
+                indirectSampleCount = 128, environmentSampleCount = 128, directionalityMode = LightmapsMode.CombinedDirectional,
+                mixedBakeMode = MixedLightingMode.IndirectOnly,
+                ao = true, aoMaxDistance = 0.5f, aoExponentIndirect = 1, aoExponentDirect = 0
+            };
+            sun.lightmapBakeType = LightmapBakeType.Mixed;
+            RenderSettings.ambientMode = AmbientMode.Skybox;
+            AssetDatabase.CreateAsset(bake, scratch + "/Lighting.asset");
+            Lightmapping.lightingSettings = bake;
+            AssetDatabase.SaveAssets();
+            EditorSceneManager.SaveScene(camera.gameObject.scene, scratch + "/Funland.unity");
+            // HDRP prepares its static cubemap during camera rendering, after registering the static sky.
+            RenderPipeline.SubmitRenderRequest(camera, new RenderPipeline.StandardRequest { destination = target });
+            bool hasBakedSky = false;
+            void CheckBakedSky()
+            {
+                var skybox = RenderSettings.skybox;
+                var texture = skybox != null && skybox.HasProperty("_Tex") ? skybox.GetTexture("_Tex") : null;
+                hasBakedSky = texture is RenderTexture { dimension: TextureDimension.Cube, width: > 1 };
+                Debug.Log($"FUNLAND_HDRP_BAKE_SKY valid={hasBakedSky} size={texture?.width}");
+            }
+            Lightmapping.bakeStarted += CheckBakedSky;
+            try
+            {
+                if (!Lightmapping.Bake()) throw new InvalidOperationException("HDRP Progressive CPU Lightmapper did not complete.");
+                if (!hasBakedSky) throw new InvalidOperationException("HDRP did not provide the static sky cubemap to the lightmapper.");
+            }
+            finally
+            {
+                Lightmapping.bakeStarted -= CheckBakedSky;
+            }
+
+            var atlases = LightmapSettings.lightmaps;
+            var copiedAtlases = new Dictionary<int, (Texture2D Color, Texture2D Direction)>();
+            var runtimeMaterials = new Dictionary<(Material Original, int Atlas), Material>();
+            var entries = new List<FunlandLightmaps.Entry>(receivers.Count);
+            foreach (int receiver in receivers)
+            {
+                var renderer = renderers[receiver];
+                int atlasId = renderer.lightmapIndex;
+                if (atlasId < 0 || atlasId >= atlases.Length)
+                    throw new InvalidDataException($"No HDRP lightmap index for {renderer.name}.");
+                if (!copiedAtlases.TryGetValue(atlasId, out var copied))
+                {
+                    copied = (CopyAtlas(atlases[atlasId].lightmapColor, $"Color-{atlasId}"),
+                        CopyAtlas(atlases[atlasId].lightmapDir, $"Direction-{atlasId}"));
+                    copiedAtlases.Add(atlasId, copied);
+                }
+                var entry = sourceEntries[receiver];
+                var key = (entry.material, atlasId);
+                if (!runtimeMaterials.TryGetValue(key, out var material))
+                {
+                    material = new Material(entry.material) { enableInstancing = true };
+                    material.SetTexture("_FunlandColor", copied.Color);
+                    material.SetTexture("_FunlandDirection", copied.Direction);
+                    AssetDatabase.CreateAsset(material, $"{output}/Surface-{runtimeMaterials.Count}.mat");
+                    runtimeMaterials.Add(key, material);
+                }
+                entry.material = material;
+                entry.lightmapST = renderer.lightmapScaleOffset;
+                entries.Add(entry);
+            }
+            var catalog = ScriptableObject.CreateInstance<FunlandLightmaps>();
+            catalog.entries = entries.ToArray();
+            catalog.indirectOnly = true;
+            AssetDatabase.CreateAsset(catalog, output + "/Funland.asset");
+            File.WriteAllText(output + "/FunlandIndex.txt", entries.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            AssetDatabase.ImportAsset(output + "/FunlandIndex.txt");
+            AssetDatabase.SaveAssets();
+            string error = AssetDatabase.MoveAsset(output, destination);
+            if (!string.IsNullOrEmpty(error)) throw new IOException(error);
+            Debug.Log($"FUNLAND_HDRP_BAKE bound={entries.Count} atlases={copiedAtlases.Count} sunLux={sun.intensity} skyEV={staticSky.exposure.value}");
+
+            Texture2D CopyAtlas(Texture2D texture, string name)
+            {
+                if (texture == null) throw new InvalidDataException($"Missing HDRP atlas {name}.");
+                string source = AssetDatabase.GetAssetPath(texture);
+                string path = $"{output}/{name}{Path.GetExtension(source)}";
+                if (!AssetDatabase.CopyAsset(source, path)) throw new IOException($"Could not export {source}.");
+                return AssetDatabase.LoadAssetAtPath<Texture2D>(path) ??
+                    throw new InvalidDataException($"Could not import {path}.");
+            }
+        }
+        finally
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene);
+            AssetDatabase.DeleteAsset(scratch);
         }
     }
 

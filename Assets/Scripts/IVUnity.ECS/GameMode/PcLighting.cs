@@ -64,7 +64,31 @@ namespace IVUnity.ECS.GameMode
             previousDynamicResolution = camera.allowDynamicResolution;
             previousHdrpDynamicResolution = cameraData.allowDynamicResolution;
             geometry.SetSky(sky, displayedSky);
+#if UNITY_EDITOR
+            RenderPipelineManager.endContextRendering += PreserveSharedEditorTextures;
+#endif
         }
+
+#if UNITY_EDITOR
+        private void PreserveSharedEditorTextures(ScriptableRenderContext context, System.Collections.Generic.List<Camera> cameras)
+        {
+            if (RenderPipelineManager.currentPipeline is not HDRenderPipeline || !cameras.Contains(camera)) return;
+            var clear = TextureXR.GetClearTexture()?.externalTexture;
+            if (clear == null) return;
+            RenderPipelineManager.endContextRendering -= PreserveSharedEditorTextures;
+
+            // Core RP shares these handles across HDRP and URP. Their textures must
+            // survive unloading the play-mode scene when the editor returns to URP.
+            foreach (var handle in new[] { TextureXR.GetClearTexture(), TextureXR.GetMagentaTexture(),
+                TextureXR.GetBlackTexture(), TextureXR.GetBlackTextureArray(), TextureXR.GetBlackUIntTexture(),
+                TextureXR.GetBlackTexture3D(), TextureXR.GetWhiteTexture() })
+            {
+                Texture texture = handle?.rt;
+                if (texture == null) texture = handle?.externalTexture;
+                if (texture != null) texture.hideFlags |= HideFlags.DontSaveInEditor | HideFlags.DontUnloadUnusedAsset;
+            }
+        }
+#endif
 
         public void Apply(int mode, DisplayOptions display)
         {
@@ -140,6 +164,9 @@ namespace IVUnity.ECS.GameMode
 
         public void Dispose()
         {
+#if UNITY_EDITOR
+            RenderPipelineManager.endContextRendering -= PreserveSharedEditorTextures;
+#endif
             pathOutput?.Dispose();
             geometry.Dispose();
             if (camera != null) camera.allowDynamicResolution = previousDynamicResolution;

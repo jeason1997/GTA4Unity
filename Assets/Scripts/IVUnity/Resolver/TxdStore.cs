@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using RageLib.Textures;
 using UnityEngine;
 using File = RageLib.FileSystem.Common.File;
@@ -83,14 +84,28 @@ namespace IVUnity.Resolver
         {
             if (chain == null) return;
             lock (loadLock)
+                ReleaseChain(chain, UnityEngine.Time.realtimeSinceStartup);
+        }
+
+        internal bool TryRelease(TxdSlot[] chain, float now)
+        {
+            if (chain == null) return true;
+            if (!Monitor.TryEnter(loadLock)) return false;
+            try
             {
-                float now = UnityEngine.Time.realtimeSinceStartup;
-                foreach (var s in chain)
-                {
-                    if (s == null) continue;
-                    s.RefCount = Math.Max(0, s.RefCount - 1);
-                    if (s.RefCount == 0) s.LastUsedTime = now;
-                }
+                ReleaseChain(chain, now);
+                return true;
+            }
+            finally { Monitor.Exit(loadLock); }
+        }
+
+        private static void ReleaseChain(TxdSlot[] chain, float now)
+        {
+            foreach (var s in chain)
+            {
+                if (s == null) continue;
+                s.RefCount = Math.Max(0, s.RefCount - 1);
+                if (s.RefCount == 0) s.LastUsedTime = now;
             }
         }
 
@@ -100,10 +115,12 @@ namespace IVUnity.Resolver
         /// Mirrors the engine's deferred eviction: a slot freshly orphaned (refcount → 0)
         /// is kept around briefly in case a nearby model brings it right back.
         /// </summary>
-        public int Evict(float now, float lruSeconds)
+        public int Evict(float now, float lruSeconds, bool waitForLoad = true)
         {
             int evicted = 0;
-            lock (loadLock)
+            if (waitForLoad) Monitor.Enter(loadLock);
+            else if (!Monitor.TryEnter(loadLock)) return -1;
+            try
             {
                 List<string> toRemove = null;
                 foreach (var kv in slots)
@@ -128,6 +145,7 @@ namespace IVUnity.Resolver
                     }
                 }
             }
+            finally { Monitor.Exit(loadLock); }
             return evicted;
         }
 

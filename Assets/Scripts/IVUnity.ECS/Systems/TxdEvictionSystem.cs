@@ -19,6 +19,7 @@ namespace IVUnity.ECS
     {
         private const float TickIntervalSeconds  = 1f;
         private const float LruKeepAliveSeconds  = 30f;
+        private static readonly Unity.Profiling.ProfilerMarker EvictDictionaries = new("GTA4.EvictTextureDictionaries");
 
         private float lastTick;
 
@@ -30,12 +31,16 @@ namespace IVUnity.ECS
 
             float now = UnityEngine.Time.realtimeSinceStartup;
             if (now - lastTick < TickIntervalSeconds) return;
+            using var sample = EvictDictionaries.Auto();
+            bool hardwareLighting = GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode);
+            int evicted = store.Evict(now, LruKeepAliveSeconds, waitForLoad: !hardwareLighting);
+            if (evicted < 0) return;
             lastTick = now;
-
-            int evicted = store.Evict(now, LruKeepAliveSeconds);
             if (evicted > 0)
             {
-                Debug.Log($"[TxdEviction] Released {evicted} dictionaries (live={store.LiveSlotCount} loaded={store.LoadedSlotCount})");
+                Debug.Log(hardwareLighting
+                    ? $"[TxdEviction] Released {evicted} dictionaries"
+                    : $"[TxdEviction] Released {evicted} dictionaries (live={store.LiveSlotCount} loaded={store.LoadedSlotCount})");
             }
         }
     }

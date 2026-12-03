@@ -10,6 +10,7 @@ namespace IVUnity.ECS
     [UpdateAfter(typeof(FocusPointSyncSystem))]
     public partial class StreamingDecisionSystem : SystemBase
     {
+        private static readonly Unity.Profiling.ProfilerMarker ApplyStreamingChanges = new("GTA4.ApplyStreamingChanges");
         private const float UnloadMargin = 1.15f;
         private const float MoveThresholdSq = 4f;
         private const int DormantInterval = 3;
@@ -72,14 +73,14 @@ namespace IVUnity.ECS
             if (hasPendingDormant)
             {
                 pendingDormantJob.Complete();
-                pendingDormantEcb.Playback(EntityManager);
+                ApplyChanges(pendingDormantEcb);
                 pendingDormantEcb.Dispose();
                 hasPendingDormant = false;
             }
             if (hasPendingLoaded)
             {
                 pendingLoadedJob.Complete();
-                pendingLoadedEcb.Playback(EntityManager);
+                ApplyChanges(pendingLoadedEcb);
                 pendingLoadedEcb.Dispose();
                 hasPendingLoaded = false;
             }
@@ -91,6 +92,8 @@ namespace IVUnity.ECS
 
             if (moveSq > MoveThresholdSq || frameCounter >= DormantInterval)
             {
+                if (moveSq > 0 && GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode))
+                    DropAbandonedRequests(focus, lodScale);
                 ProcessDormant(focus, lodScale);
                 lastDormantPos = focus.Position;
                 frameCounter = 0;
@@ -147,6 +150,7 @@ namespace IVUnity.ECS
                 CamZ = focus.Position.z,
                 LodScale = lodScale,
                 UnloadMargin = UnloadMargin,
+                Destination = StreamingStateValue.Unloading,
                 EntityHandle = GetEntityTypeHandle(),
                 TransformHandle = GetComponentTypeHandle<LocalTransform>(true),
                 DrawDistHandle = GetComponentTypeHandle<DrawDist>(true),
@@ -161,6 +165,39 @@ namespace IVUnity.ECS
 
             loadedQuery.ResetFilter();
         }
+
+        private void DropAbandonedRequests(FocusPointData focus, float lodScale)
+        {
+            loadedQuery.SetSharedComponentFilter(new StreamingState { Value = StreamingStateValue.Pending });
+            if (!loadedQuery.IsEmpty)
+            {
+                using var ecb = new EntityCommandBuffer(Allocator.TempJob);
+                new LoadedCheckJob
+                {
+                    CamX = focus.Position.x,
+                    CamZ = focus.Position.z,
+                    LodScale = lodScale,
+                    UnloadMargin = UnloadMargin,
+                    Destination = StreamingStateValue.Dormant,
+                    EntityHandle = GetEntityTypeHandle(),
+                    TransformHandle = GetComponentTypeHandle<LocalTransform>(true),
+                    DrawDistHandle = GetComponentTypeHandle<DrawDist>(true),
+                    BoundRadiusHandle = GetComponentTypeHandle<BoundRadius>(true),
+                    Ecb = ecb.AsParallelWriter(),
+                }.ScheduleParallel(loadedQuery, Dependency).Complete();
+                // Apply before dispatch or promotion can consume the pending state.
+                ApplyChanges(ecb);
+            }
+            loadedQuery.ResetFilter();
+        }
+
+        private void ApplyChanges(EntityCommandBuffer changes)
+        {
+            if (changes.IsEmpty) return;
+            using var sample = ApplyStreamingChanges.Auto();
+            changes.Playback(EntityManager);
+        }
+
 
         [BurstCompile]
         struct DormantCheckJob : IJobChunk
@@ -206,6 +243,7 @@ namespace IVUnity.ECS
             public float CamZ;
             public float LodScale;
             public float UnloadMargin;
+            public StreamingStateValue Destination;
 
             [ReadOnly] public EntityTypeHandle EntityHandle;
             [ReadOnly] public ComponentTypeHandle<LocalTransform> TransformHandle;
@@ -231,7 +269,7 @@ namespace IVUnity.ECS
                     if (distSq >= t * t)
                     {
                         Ecb.SetSharedComponent(unfilteredChunkIndex, entities[i],
-                            new StreamingState { Value = StreamingStateValue.Unloading });
+                            new StreamingState { Value = Destination });
                     }
                 }
             }

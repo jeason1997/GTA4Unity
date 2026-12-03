@@ -12,6 +12,10 @@ namespace IVUnity.ECS
     {
         private const float FadeZone = 20f;
         private const int MaxLodAncestorDepth = 10;
+#if UNITY_EDITOR
+        // Opt-in inspection data adds and updates components across the loaded map.
+        private static readonly bool DebugLod = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-gta4DebugLod") >= 0;
+#endif
 
         private EntityQuery hdChildQuery;
         private EntityQuery loadedRootQuery;
@@ -146,7 +150,7 @@ namespace IVUnity.ECS
             dep.Complete();
 
             #if UNITY_EDITOR
-            WriteDebugData(camX, camZ, lodScale);
+            if (DebugLod) WriteDebugData(camX, camZ, lodScale);
             #endif
         }
 

@@ -24,9 +24,12 @@ namespace IVUnity.ECS
     {
         private readonly ConcurrentQueue<ModelLoadResult> results = new ConcurrentQueue<ModelLoadResult>();
         private readonly int maxOutstanding;
+        private const int PreparedModelCapacity = 128;
         // Only the main thread dispatches requests and takes results for upload.
         private int outstanding;
-        public int AvailableRequestSlots => maxOutstanding - outstanding;
+        public int AvailableRequestSlots =>
+            (GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode)
+                ? Math.Min(maxOutstanding, PreparedModelCapacity) : maxOutstanding) - outstanding;
 
         private readonly SemaphoreSlim semaphore;
         private readonly CancellationTokenSource cts = new CancellationTokenSource();
@@ -47,6 +50,7 @@ namespace IVUnity.ECS
         public void Enqueue(uint hash, ModelCatalog.Entry entry)
         {
             var token = cts.Token;
+            bool prepareOnWorker = GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode);
             outstanding++;
             _ = Task.Run(() =>
             {
@@ -56,6 +60,20 @@ namespace IVUnity.ECS
                 try
                 {
                     var result = ReadModel(hash, entry);
+                    if (prepareOnWorker && !result.Failed)
+                    {
+                        try
+                        {
+                            var subMeshes = new System.Collections.Generic.List<FlatSubMesh>();
+                            ModelFlatten.Flatten(result.ModelFile.GetModel(GetTextures(result), scheduleJobs: false), subMeshes);
+                            result.PreparedSubMeshes = subMeshes;
+                        }
+                        catch (Exception ex)
+                        {
+                            // Keep the original upload path available if a model needs it.
+                            Debug.LogWarning($"[ModelLoader] Worker preparation failed for {hash:X8}: {ex.Message}");
+                        }
+                    }
                     results.Enqueue(result);
                 }
                 catch (Exception ex)
@@ -255,10 +273,10 @@ namespace IVUnity.ECS
             public void Open(string filename) { }
             public void Open(Stream stream) { }
 
-            public ModelNode GetModel(TextureFile[] textures)
+            public ModelNode GetModel(TextureFile[] textures, bool scheduleJobs = true)
             {
                 var drawable = new RageLib.Models.Data.Drawable(_dict.File.Data.Entries[_index]);
-                return ModelGenerator.GenerateModel(drawable, textures);
+                return ModelGenerator.GenerateModel(drawable, textures, scheduleJobs);
             }
 
             public void Dispose() => _dict.Dispose();

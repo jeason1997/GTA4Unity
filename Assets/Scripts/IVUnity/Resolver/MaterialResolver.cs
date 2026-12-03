@@ -22,6 +22,15 @@ namespace IVUnity.Resolver
         private static readonly Dictionary<MaterialKey, Material> cache =
             new Dictionary<MaterialKey, Material>(MaterialKey.Comparer);
         private static readonly object cacheLock = new object();
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+        private static readonly Unity.Profiling.ProfilerMarker CreateHardwareMaterial = new("GTA4.CreateMapHdrpMaterial");
+        private static readonly Unity.Profiling.ProfilerMarker CloneHardwareMaterial = new("GTA4.CloneMapHdrpMaterial");
+        private static readonly Unity.Profiling.ProfilerMarker BindHardwareTextures = new("GTA4.BindMapHdrpTextures");
+        private static Material hardwareTemplate;
+        private enum HardwareSurface { Opaque, AlphaTest, DoubleSidedAlphaTest, Transparent }
+        private static readonly Dictionary<(HardwareSurface Surface, int SortPriority, bool NormalMap), Material>
+            hardwareVariants = new();
+#endif
 
         private static readonly HashSet<string> loggedMissing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -103,37 +112,71 @@ namespace IVUnity.Resolver
 
         public static int CachedMaterialCount { get { lock (cacheLock) return cache.Count; } }
 
+        public static bool UsesHardwareMaterials =>
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is
+                UnityEngine.Rendering.HighDefinition.HDRenderPipelineAsset;
+#else
+            false;
+#endif
+
         private static Material BuildHardwareMaterial(Shader source, Texture2D albedo, Texture2D normal)
         {
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
-            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is
-                not UnityEngine.Rendering.HighDefinition.HDRenderPipelineAsset)
-                return null;
-            var template = Resources.Load<Material>("PcLighting/MapLit");
-            if (template == null)
+            if (!UsesHardwareMaterials) return null;
+            using var sample = CreateHardwareMaterial.Auto();
+            if (hardwareTemplate == null)
+                hardwareTemplate = Resources.Load<Material>("PcLighting/MapLit");
+            if (hardwareTemplate == null)
                 throw new InvalidOperationException("The map HDRP material is missing.");
-            var material = new Material(template) { enableInstancing = true };
-            material.SetTexture("_BaseColorMap", albedo);
-            material.SetTexture("_NormalMap", normal);
-            string name = source.name;
             int queue = source.renderQueue;
-            bool cutout = queue == (int)UnityEngine.Rendering.RenderQueue.AlphaTest;
-            if (queue > (int)UnityEngine.Rendering.RenderQueue.GeometryLast)
+            var surface = queue > (int)UnityEngine.Rendering.RenderQueue.GeometryLast
+                ? HardwareSurface.Transparent
+                : queue == (int)UnityEngine.Rendering.RenderQueue.AlphaTest
+                    ? HardwareSurface.DoubleSidedAlphaTest
+                    : source.name.EndsWith("/gta_default", StringComparison.OrdinalIgnoreCase)
+                        ? HardwareSurface.AlphaTest : HardwareSurface.Opaque;
+            int sortPriority = surface == HardwareSurface.Transparent
+                ? queue - (int)UnityEngine.Rendering.RenderQueue.Transparent
+                : 0;
+            var key = (surface, sortPriority, normal != null);
+            if (!hardwareVariants.TryGetValue(key, out var variant) || variant == null)
             {
-                material.SetFloat("_SurfaceType", 1);
-                material.SetFloat("_TransparentSortPriority", queue - (int)UnityEngine.Rendering.RenderQueue.Transparent);
+                variant = new Material(hardwareTemplate) { enableInstancing = true };
+                if (surface == HardwareSurface.Transparent)
+                {
+                    variant.SetFloat("_SurfaceType", 1);
+                    variant.SetFloat("_TransparentSortPriority", sortPriority);
+                }
+                else if (surface is HardwareSurface.AlphaTest or HardwareSurface.DoubleSidedAlphaTest)
+                {
+                    variant.SetFloat("_AlphaCutoffEnable", 1);
+                    if (surface == HardwareSurface.DoubleSidedAlphaTest) variant.SetFloat("_DoubleSidedEnable", 1);
+                }
+                // HDRP's Lit validation selects the normal-map variant by texture
+                // presence. The placeholder keeps the cache independent of streamed textures.
+                variant.SetTexture("_NormalMap", normal != null ? Texture2D.normalTexture : null);
+                UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(variant);
+                hardwareVariants[key] = variant;
             }
-            else if (cutout || name.EndsWith("/gta_default", StringComparison.OrdinalIgnoreCase))
+
+            Material material;
+            using (CloneHardwareMaterial.Auto())
             {
-                material.SetFloat("_AlphaCutoffEnable", 1);
-                if (cutout) material.SetFloat("_DoubleSidedEnable", 1);
+                material = new Material(variant.shader);
+                material.CopyPropertiesFromMaterial(variant);
             }
-            UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(material);
+            using (BindHardwareTextures.Auto())
+            {
+                material.SetTexture("_BaseColorMap", albedo);
+                material.SetTexture("_NormalMap", normal);
+            }
             return material;
 #else
             return null;
 #endif
         }
+
 
         private static readonly Dictionary<string, Shader> shaderCache = new Dictionary<string, Shader>();
         private static Shader fallbackShader;

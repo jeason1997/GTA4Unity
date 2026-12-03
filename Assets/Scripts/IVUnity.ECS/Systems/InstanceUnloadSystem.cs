@@ -36,6 +36,8 @@ namespace IVUnity.ECS
 
             if (cache != null)
             {
+                bool retainRecentlyUsed = GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode);
+                float unloadTime = UnityEngine.Time.realtimeSinceStartup;
                 for (int i = 0; i < entities.Length; i++)
                 {
                     if (EntityManager.HasBuffer<Child>(entities[i]))
@@ -45,8 +47,14 @@ namespace IVUnity.ECS
                             ecb.DestroyEntity(children[c].Value);
                     }
 
-                    if (cache.TryGet(refs[i].ModelHash, out var entry))
-                        entry.RefCount = System.Math.Max(0, entry.RefCount - 1);
+                    if (cache.TryGet(refs[i].ModelHash, out var entry) && entry.RefCount > 0)
+                    {
+                        entry.RefCount--;
+                        // A long-lived DXR model can be reused immediately on
+                        // return. Start its idle period when the last instance leaves.
+                        if (retainRecentlyUsed && entry.RefCount == 0)
+                            entry.LastUsedTime = unloadTime;
+                    }
                 }
             }
 

@@ -60,9 +60,9 @@ namespace IVUnity.ECS.GameMode
             pcLighting?.Apply(lightingMode, settings);
 #endif
             bakedLighting.SetMode(lightingMode == 1 ? 1 : 0);
-            bool funlandOnly = lightingMode == 2;
+            bool funlandOnly = lightingMode is 2 or GameSettings.HdrpBakedLighting;
             Shader.SetGlobalFloat(FunlandOnly, funlandOnly ? 1f : 0f);
-            cameraData.renderShadows = lightingMode == 0 && settings.shadows > 0;
+            cameraData.renderShadows = (lightingMode is 0 or GameSettings.HdrpBakedLighting) && settings.shadows > 0;
             if (GameSettings.Profile.windowed && !Application.isEditor && appliedWidth != settings.windowWidth)
             {
                 Screen.SetResolution(settings.windowWidth, Mathf.RoundToInt(settings.windowWidth * 9f / 16f), FullScreenMode.Windowed);

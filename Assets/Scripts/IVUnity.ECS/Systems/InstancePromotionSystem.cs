@@ -2,6 +2,7 @@ using Unity.Collections;
 using Unity.Entities;
 using Unity.Entities.Graphics;   // RenderFilterSettings
 using Unity.Mathematics;
+using Unity.Profiling;
 using Unity.Rendering;           // MaterialMeshInfo, RenderBounds, WorldRenderBounds, WorldToLocal_Tag,
                                  // PerInstanceCullingTag, BlendProbeTag, ChunkWorldRenderBounds, EntitiesGraphicsChunkInfo
 using Unity.Transforms;
@@ -14,19 +15,17 @@ namespace IVUnity.ECS
     /// Promotes Pending entities whose model is Loaded into rendered children, creating
     /// one sub-mesh child per SubMeshRef with the full set of BRG components.
     ///
-    /// Hot-path note: a pre-built archetype carries every required BRG component, so each
-    /// child spawn is one structural change (CreateEntity(archetype)) instead of many
-    /// individual AddComponent calls. The previous implementation did ~5 structural
-    /// changes per child × many children per frame, which caused editor-wide lag.
+    /// Each template carries the BRG components and the shared shadow filter for
+    /// its LOD tier. Instantiating it avoids moving the new child to another chunk.
     /// </summary>
     [UpdateInGroup(typeof(WorldAssetSystemGroup))]
     [UpdateAfter(typeof(MainThreadMeshUploadSystem))]
     public partial class InstancePromotionSystem : SystemBase
     {
+        private static readonly ProfilerMarker PromoteInstances = new("GTA4.PromoteStreamedEntities");
         private MeshCache cache;
-        private EntityArchetype childArchetype;
-        private RenderFilterSettings filterSettings;
-        private RenderFilterSettings filterSettingsNoShadow;
+        private Entity renderChildTemplate;
+        private Entity lodChildTemplate;
         private EntityQuery pendingQuery;
         private EntityQuery renderedChildren;
         private EntitiesGraphicsSystem graphics;
@@ -45,7 +44,11 @@ namespace IVUnity.ECS
             // Component list = exactly what RenderMeshUtility.AddComponents(entity, em, desc, mmi)
             // would add (see com.unity.entities.graphics/.../RenderMeshUtility.cs:143-155), plus
             // our own SubMeshTag + Parent + LocalTransform for the hierarchy hookup.
-            childArchetype = EntityManager.CreateArchetype(
+            var templateArchetype = EntityManager.CreateArchetype(
+                ComponentType.ReadOnly<Prefab>(),
+                #if UNITY_EDITOR
+                ComponentType.ReadWrite<DebugShaderName>(),
+                #endif
                 ComponentType.ReadWrite<SubMeshTag>(),
                 ComponentType.ReadWrite<LocalTransform>(),
                 ComponentType.ReadWrite<LocalToWorld>(),
@@ -61,7 +64,7 @@ namespace IVUnity.ECS
                 ComponentType.ChunkComponent<ChunkWorldRenderBounds>(),
                 ComponentType.ChunkComponent<EntitiesGraphicsChunkInfo>());
 
-            filterSettings = new RenderFilterSettings
+            var filterSettings = new RenderFilterSettings
             {
                 Layer              = 0,
                 RenderingLayerMask = 0xffffffff,
@@ -70,15 +73,11 @@ namespace IVUnity.ECS
                 ReceiveShadows     = true,
                 StaticShadowCaster = false,
             };
-            filterSettingsNoShadow = new RenderFilterSettings
-            {
-                Layer              = 0,
-                RenderingLayerMask = 0xffffffff,
-                MotionMode         = MotionVectorGenerationMode.Camera,
-                ShadowCastingMode  = ShadowCastingMode.Off,
-                ReceiveShadows     = true,
-                StaticShadowCaster = false,
-            };
+            renderChildTemplate = EntityManager.CreateEntity(templateArchetype);
+            EntityManager.SetSharedComponent(renderChildTemplate, filterSettings);
+            filterSettings.ShadowCastingMode = ShadowCastingMode.Off;
+            lodChildTemplate = EntityManager.CreateEntity(templateArchetype);
+            EntityManager.SetSharedComponent(lodChildTemplate, filterSettings);
 
             pendingQuery = new EntityQueryBuilder(Allocator.Temp)
                 .WithAll<WorldInstanceTag, ModelRef, LocalTransform, StreamingState>()
@@ -87,6 +86,7 @@ namespace IVUnity.ECS
 
         protected override void OnUpdate()
         {
+            using var sample = PromoteInstances.Auto();
             if (cache == null) return;
             graphics ??= World.GetExistingSystemManaged<EntitiesGraphicsSystem>();
             funlandLighting.UpdateMode(EntityManager, graphics, renderedChildren);
@@ -121,11 +121,11 @@ namespace IVUnity.ECS
 
                 bool isLodOrSlod = EntityManager.HasComponent<LodLevel>(root)
                     && EntityManager.GetComponentData<LodLevel>(root).Value is LodType.LOD or LodType.SLOD;
-                var filter = isLodOrSlod ? filterSettingsNoShadow : filterSettings;
+                var template = isLodOrSlod ? lodChildTemplate : renderChildTemplate;
 
                 foreach (var sub in entry.SubMeshes)
                 {
-                    var child = EntityManager.CreateEntity(childArchetype);
+                    var child = EntityManager.Instantiate(template);
 
                     EntityManager.SetComponentData(child, sub.LocalTransform);
                     EntityManager.SetComponentData(child, new Parent { Value = root });
@@ -137,12 +137,11 @@ namespace IVUnity.ECS
                         Value = math.mul(parentL2W.Value, sub.LocalTransform.ToMatrix()),
                     });
 
-                    EntityManager.SetSharedComponent(child, filter);
                     if (!isLodOrSlod && funlandLighting.Active)
                         funlandLighting.Apply(EntityManager, graphics, child);
 
                     #if UNITY_EDITOR
-                    EntityManager.AddComponentData(child, new DebugShaderName
+                    EntityManager.SetComponentData(child, new DebugShaderName
                     {
                         Value = new Unity.Collections.FixedString64Bytes(sub.ShaderName ?? "unknown")
                     });
@@ -158,6 +157,11 @@ namespace IVUnity.ECS
             }
         }
 
-        protected override void OnDestroy() => funlandLighting.Release(graphics);
+        protected override void OnDestroy()
+        {
+            funlandLighting.Release(graphics);
+            if (EntityManager.Exists(renderChildTemplate)) EntityManager.DestroyEntity(renderChildTemplate);
+            if (EntityManager.Exists(lodChildTemplate)) EntityManager.DestroyEntity(lodChildTemplate);
+        }
     }
 }

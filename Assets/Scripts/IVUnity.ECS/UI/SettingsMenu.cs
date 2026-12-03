@@ -74,25 +74,27 @@ namespace IVUnity.ECS.UI
             bool supportsFsr = FSRUtils.IsSupported();
             Choice(displayRows, "放大方式", new[]{0,1}, () => Options.fsr ? 1 : 0, v => Options.fsr = v == 1,
                 v => Options.renderPercent == 100 ? "原生分辨率" : v == 1 && supportsFsr ? "FSR 1.0" :
-                    GameSettings.ActiveLightingMode == GameSettings.RealtimeRayTracing ? "Catmull–Rom" : "双线性",
+                    GameSettings.ActiveLightingMode == GameSettings.RealtimeRayTracing
+                        ? "Catmull–Rom" : "双线性",
                 () => Options.renderPercent < 100 && supportsFsr);
             var shadows = new[]{"关闭","标准","高"};
-            int[] lightingModes = { 0, 1, 2 };
+            int[] lightingModes = { 0, 1, 2, GameSettings.HdrpBakedLighting };
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             if (IVUnity.ECS.GameMode.PcLighting.Available)
-                lightingModes = new[] { 0, GameSettings.RealtimeRayTracing, GameSettings.PathTracing, 1, 2 };
+                lightingModes = new[] { 0, GameSettings.RealtimeRayTracing, GameSettings.PathTracing, 1, 2, GameSettings.HdrpBakedLighting };
 #endif
             Choice(displayRows, "光照模式", lightingModes, () => Options.lightingMode, v => Options.lightingMode = v,
                 v => (v switch
                 {
                     GameSettings.RealtimeRayTracing => "实时光追",
                     GameSettings.PathTracing => "路径追踪",
+                    GameSettings.HdrpBakedLighting => FunlandLightingBindings.HdrpAvailable ? "HDRP 光追烘焙版" : "HDRP 光追烘焙版（缺少数据）",
                     1 => MapBakedLighting.Available ? "现有地图烘焙" : "现有地图烘焙（缺少数据）",
-                    2 => FunlandLightingBindings.Available ? "光追烘焙版（游乐园）" : "光追烘焙版（缺少数据）",
+                    2 => FunlandLightingBindings.Available ? "光追烘焙版" : "光追烘焙版（缺少数据）",
                     _ => "实时太阳光"
                 }) + (GameSettings.LightingRestartRequired ? "（重启后生效）" : "")).name = "settings-lighting-mode";
             Choice(displayRows, "实时阴影", new[]{0,1,2}, () => Options.shadows, v => Options.shadows = v, v => shadows[v],
-                () => GameSettings.ActiveLightingMode == 0);
+                () => GameSettings.ActiveLightingMode is 0 or GameSettings.HdrpBakedLighting);
             var aa = new[]{"关闭","FXAA","SMAA","MSAA 2×","MSAA 4×","SMAA + 4×"};
             Choice(displayRows, "抗锯齿", new[]{0,1,2,3,4,5}, () => (int)Options.antiAliasing,
                 v => Options.antiAliasing = (EdgeSmoothing)v, v => aa[v]);

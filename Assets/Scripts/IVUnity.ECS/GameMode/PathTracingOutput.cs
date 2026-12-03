@@ -112,12 +112,14 @@ namespace IVUnity.ECS.GameMode
             Graphics.Blit(frame, destination);
         }
 
-        private void PresentToScreen(ScriptableRenderContext context, HDCamera _)
+        private void PresentToScreen(ScriptableRenderContext context, HDCamera presenter)
         {
             if (source == null || !source.IsCreated()) return;
             var cmd = CommandBufferPool.Get("Path tracing screen output");
             var frame = Filter(cmd);
             cmd.Blit(frame, BuiltinRenderTextureType.CameraTarget);
+            // The custom HDRP presenter bypasses the normal screen-space UI pass.
+            cmd.DrawRendererList(context.CreateUIOverlayRendererList(presenter.camera, UISubset.All));
             context.ExecuteCommandBuffer(cmd);
             CommandBufferPool.Release(cmd);
         }
@@ -146,9 +148,12 @@ namespace IVUnity.ECS.GameMode
         public void Dispose()
         {
             RenderPipelineManager.endContextRendering -= Present;
-            screenCameraData.customRender -= PresentToScreen;
-            screenCamera.enabled = false;
-            UnityEngine.Object.Destroy(screenCamera.gameObject);
+            if (screenCameraData != null) screenCameraData.customRender -= PresentToScreen;
+            if (screenCamera != null)
+            {
+                screenCamera.enabled = false;
+                UnityEngine.Object.Destroy(screenCamera.gameObject);
+            }
             if (camera != null && camera.targetTexture == source) camera.targetTexture = destination;
             UnityEngine.Object.Destroy(source);
             UnityEngine.Object.Destroy(prepared);

@@ -64,9 +64,9 @@ namespace RageLib.Models
             get { return File.Data.ShaderGroup.TextureDictionary; }
         }
 
-        public ModelNode GetModel(TextureFile[] textures)
+        public ModelNode GetModel(TextureFile[] textures, bool scheduleJobs = true)
         {
-            return ModelGenerator.GenerateModel(File.Data, textures);
+            return ModelGenerator.GenerateModel(File.Data, textures, scheduleJobs);
         }
 
         public Drawable GetDataModel()

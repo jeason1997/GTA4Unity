@@ -77,6 +77,7 @@ namespace IVUnity.ECS
     {
         public uint Hash;
         public IModelFile ModelFile;       // ModelFile for .wdr, ModelFragTypeFile for .wft
+        public System.Collections.Generic.List<FlatSubMesh> PreparedSubMeshes;
         public TextureFile[] Textures;     // null if no texture (legacy V1 path)
         public bool Failed;
         public string FailureReason;

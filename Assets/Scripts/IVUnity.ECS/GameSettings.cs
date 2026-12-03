@@ -34,8 +34,8 @@ namespace IVUnity.ECS
             renderPercent = renderPercent > LastScaledPercent ? 100 : Mathf.Max(renderPercent, MinRenderPercent);
             shadows = Mathf.Clamp(shadows, 0, 2);
             if (lightingMode < 0) lightingMode = bakedLighting ? 1 : 0;
-            lightingMode = Mathf.Clamp(lightingMode, 0, 4);
-            if (!GameSettings.HardwareLightingPlatform && GameSettings.IsHardwareLighting(lightingMode))
+            lightingMode = Mathf.Clamp(lightingMode, 0, GameSettings.HdrpBakedLighting);
+            if (!GameSettings.HardwareLightingPlatform && lightingMode is GameSettings.RealtimeRayTracing or GameSettings.PathTracing)
                 lightingMode = 0;
             antiAliasing = (EdgeSmoothing)Mathf.Clamp((int)antiAliasing, 0, (int)EdgeSmoothing.SMAAWithMSAA4);
             lodPercent = Mathf.Clamp(lodPercent, 50, 150);
@@ -68,7 +68,9 @@ namespace IVUnity.ECS
     {
         public const int RealtimeRayTracing = 3;
         public const int PathTracing = 4;
-        public static bool IsHardwareLighting(int mode) => mode is RealtimeRayTracing or PathTracing;
+        public const int HdrpBakedLighting = 5;
+        public static bool IsHardwareLighting(int mode) =>
+            (mode is RealtimeRayTracing or PathTracing) && HardwareLightingPlatform;
         public static bool HardwareLightingPlatform
         {
             get

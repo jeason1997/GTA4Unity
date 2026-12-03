@@ -31,12 +31,12 @@ namespace RageLib.Models
             return null;
         }
 
-        internal static ModelNode GenerateModel(FragTypeModel fragTypeModel, TextureFile[] textures)
+        internal static ModelNode GenerateModel(FragTypeModel fragTypeModel, TextureFile[] textures, bool scheduleJobs = true)
         {
             var fragTypeGroup = new Model3DGroup();
             var fragTypeNode = new ModelNode { DataModel = fragTypeModel, Model3D = fragTypeGroup, Name = "FragType", NoCount = true };
 
-            var parentDrawableNode = GenerateModel(fragTypeModel.Drawable, textures);
+            var parentDrawableNode = GenerateModel(fragTypeModel.Drawable, textures, scheduleJobs);
             parentDrawableNode.NoCount = false;
             parentDrawableNode.Name = "FragmentParent";
             fragTypeGroup.Children.Add(parentDrawableNode.Model3D);
@@ -47,7 +47,7 @@ namespace RageLib.Models
                 var fragTypeChild = fragTypeModel.Children[i];
                 if (fragTypeChild.Drawable != null && fragTypeChild.Drawable.ModelCollection.Length > 0)
                 {
-                    var childDrawableNode = GenerateModel(fragTypeChild.Drawable, textures);
+                    var childDrawableNode = GenerateModel(fragTypeChild.Drawable, textures, scheduleJobs);
                     childDrawableNode.NoCount = false;
                     childDrawableNode.Name = $"FragmentChild_{i}";
                     childDrawableNode.FragmentChild = fragTypeChild;
@@ -61,13 +61,13 @@ namespace RageLib.Models
             return fragTypeNode;
         }
 
-        internal static ModelNode GenerateModel(DrawableModelDictionary drawableModelDictionary, TextureFile[] textures)
+        internal static ModelNode GenerateModel(DrawableModelDictionary drawableModelDictionary, TextureFile[] textures, bool scheduleJobs = true)
         {
             var dictionaryTypeGroup = new Model3DGroup();
             var dictionaryTypeNode = new ModelNode { DataModel = drawableModelDictionary, Model3D = dictionaryTypeGroup, Name = "Dictionary", NoCount = true };
             foreach (var entry in drawableModelDictionary.Entries)
             {
-                var drawableNode = GenerateModel(entry, textures);
+                var drawableNode = GenerateModel(entry, textures, scheduleJobs);
                 drawableNode.NoCount = false;
                 dictionaryTypeGroup.Children.Add(drawableNode.Model3D);
                 dictionaryTypeNode.Children.Add(drawableNode);
@@ -75,12 +75,12 @@ namespace RageLib.Models
             return dictionaryTypeNode;
         }
 
-        internal static ModelNode GenerateModel(DrawableModel drawableModel, TextureFile[] textures)
+        internal static ModelNode GenerateModel(DrawableModel drawableModel, TextureFile[] textures, bool scheduleJobs = true)
         {
-            return GenerateModel(new Drawable(drawableModel), textures);
+            return GenerateModel(new Drawable(drawableModel), textures, scheduleJobs);
         }
 
-        public static ModelNode GenerateModel(Drawable drawable, TextureFile[] textures)
+        public static ModelNode GenerateModel(Drawable drawable, TextureFile[] textures, bool scheduleJobs = true)
         {
             var materials = ResolveMaterials(drawable, textures);
 
@@ -89,15 +89,34 @@ namespace RageLib.Models
             CollectMeshes(drawable, materials, meshWorkItems);
 
             // Schedule all decode jobs, then Complete once
-            var jobHandles = new NativeArray<JobHandle>(meshWorkItems.Count, Allocator.Temp);
-            for (int m = 0; m < meshWorkItems.Count; m++)
+            if (scheduleJobs)
             {
-                var work = meshWorkItems[m];
-                var vertexHandle = work.DecodeJob.Schedule();
-                jobHandles[m] = work.IndexJob.Schedule(vertexHandle);
+                var jobHandles = new NativeArray<JobHandle>(meshWorkItems.Count, Allocator.Temp);
+                try
+                {
+                    for (int m = 0; m < meshWorkItems.Count; m++)
+                    {
+                        var work = meshWorkItems[m];
+                        var vertexHandle = work.DecodeJob.Schedule();
+                        jobHandles[m] = work.IndexJob.Schedule(vertexHandle);
+                    }
+                    JobHandle.CompleteAll(jobHandles);
+                }
+                finally
+                {
+                    jobHandles.Dispose();
+                }
             }
-            JobHandle.CompleteAll(jobHandles);
-            jobHandles.Dispose();
+            else
+            {
+                // ModelLoader already runs on a worker thread. Do the same data
+                // conversion there without queuing Unity jobs from that thread.
+                foreach (var work in meshWorkItems)
+                {
+                    work.DecodeJob.Execute();
+                    work.IndexJob.Execute();
+                }
+            }
 
             // Copy results to MeshGeometry3D arrays and dispose NativeArrays
             for (int m = 0; m < meshWorkItems.Count; m++)

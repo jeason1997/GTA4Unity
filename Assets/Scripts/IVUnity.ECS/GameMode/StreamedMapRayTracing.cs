@@ -2,7 +2,11 @@
 using System;
 using System.Collections.Generic;
 using Unity.Collections;
+using Unity.Burst;
 using Unity.Entities;
+using Unity.Jobs;
+using Unity.Mathematics;
+using Unity.Profiling;
 using Unity.Rendering;
 using Unity.Transforms;
 using UnityEngine;
@@ -18,6 +22,16 @@ namespace IVUnity.ECS.GameMode
     {
         // HDRP 17.3 RayTracingRendererFlag values for opaque hit, shadow, AO, GI and path tracing.
         private const uint OpaqueMapEffects = 0x01 | 0x04 | 0x08 | 0x20 | 0x80;
+        private static readonly ProfilerMarker UpdateAcceleration = new("GTA4.UpdateRayTracingMap");
+        private static readonly ProfilerMarker CompleteMapJobs = new("GTA4.CompleteRayTracingMapDependencies");
+        private static readonly ProfilerMarker SyncMapInstances = new("GTA4.SyncRayTracingInstances");
+        private static readonly ProfilerMarker GatherMapInstances = new("GTA4.GatherRayTracingCandidates");
+        private static readonly ProfilerMarker SubmitMapBuild = new("GTA4.SubmitRayTracingMapBuild");
+#if UNITY_EDITOR
+        internal static readonly ProfilingSampler MapBuildGpu = new("GTA4.RayTracingAccelerationBuildGpu");
+        private static readonly bool ProfileMapBuildGpu =
+            Array.IndexOf(Environment.GetCommandLineArgs(), "-gta4ProfileGpuPasses") >= 0;
+#endif
         private readonly Camera camera;
         private readonly RayTracingAccelerationStructure accelerationStructure;
         private readonly HDAdditionalCameraData cameraData;
@@ -28,8 +42,40 @@ namespace IVUnity.ECS.GameMode
         private World world;
         private EntityQuery mapGeometry;
         private HDCamera attachedCamera;
-        private readonly List<MaterialMeshInfo> lastBindings = new();
-        private readonly List<LocalToWorld> lastTransforms = new();
+        private struct Instance
+        {
+            public MaterialMeshInfo Binding;
+            public LocalToWorld Transform;
+            public int Handle;
+        }
+
+        private readonly Dictionary<Entity, Instance> instances = new();
+        private sealed class InstanceBatch
+        {
+            public MaterialMeshInfo Binding;
+            public int Handle;
+            public readonly Dictionary<Entity, Matrix4x4> Transforms = new();
+        }
+        private struct BatchedTransform
+        {
+            public Matrix4x4 objectToWorld;
+        }
+        private readonly Dictionary<(int Mesh, int Material, ushort SubMesh), InstanceBatch> batches = new();
+        private readonly HashSet<(int Mesh, int Material, ushort SubMesh)> changedBatches = new();
+        private readonly List<BatchedTransform> batchTransforms = new();
+        private bool batchSubmissionFailed;
+        private bool UsesInstanceBatches => realtime && !batchSubmissionFailed;
+        private NativeParallelHashMap<Entity, Candidate> previousCandidates = new(1024, Allocator.Persistent);
+        private NativeParallelHashMap<Entity, Candidate> currentCandidates = new(1024, Allocator.Persistent);
+        private readonly List<Entity> removedInstances = new();
+        private readonly Plane[] effectFrustum = new Plane[6];
+        private bool realtime;
+        private float effectReach;
+        private Matrix4x4 lastCullingMatrix;
+        private float lastReach;
+        private bool lastLimited;
+        private int lastEntityOrder;
+        private uint lastWorldVersion;
         private Vector3 lastOrigin;
         private bool hasBuilt;
 
@@ -115,7 +161,12 @@ namespace IVUnity.ECS.GameMode
             rayTracingProfile.TryGet<GlobalIllumination>(out var gi);
             rayTracingProfile.TryGet<PathTracing>(out var path);
             rayTracingProfile.TryGet<IndirectLightingController>(out var indirect);
-            bool realtime = mode == GameSettings.RealtimeRayTracing;
+            bool requestedRealtime = mode == GameSettings.RealtimeRayTracing;
+            if (realtime != requestedRealtime)
+            {
+                realtime = requestedRealtime;
+                ClearMapInstances();
+            }
             gi.enable.Override(realtime);
             path.enable.Override(mode == GameSettings.PathTracing);
             indirect.indirectDiffuseLightingMultiplier.overrideState = realtime;
@@ -128,17 +179,19 @@ namespace IVUnity.ECS.GameMode
                 !pipeline.rayTracingSupported)
                 return;
 
+            using var profile = UpdateAcceleration.Auto();
             var currentWorld = World.DefaultGameObjectInjectionWorld;
             if (currentWorld == null || !currentWorld.IsCreated) return;
             if (currentWorld != world)
             {
                 if (world != null && world.IsCreated) mapGeometry.Dispose();
                 world = currentWorld;
-                hasBuilt = false;
+                ClearMapInstances();
                 mapGeometry = world.EntityManager.CreateEntityQuery(
                     ComponentType.ReadOnly<SubMeshTag>(),
                     ComponentType.ReadOnly<MaterialMeshInfo>(),
-                    ComponentType.ReadOnly<LocalToWorld>());
+                    ComponentType.ReadOnly<LocalToWorld>(),
+                    ComponentType.ReadOnly<WorldRenderBounds>());
             }
 
             var graphics = world.GetExistingSystemManaged<EntitiesGraphicsSystem>();
@@ -146,57 +199,403 @@ namespace IVUnity.ECS.GameMode
 
             // The enabled render entities are the source of truth, including stream-out and LOD changes.
             // Build after transform updates and relative to the camera, as HDRP does for its automatic structure.
-            using var bindings = mapGeometry.ToComponentDataArray<MaterialMeshInfo>(Allocator.Temp);
-            using var transforms = mapGeometry.ToComponentDataArray<LocalToWorld>(Allocator.Temp);
-            var origin = camera.transform.position;
-            bool sameGeometry = hasBuilt && lastBindings.Count == bindings.Length;
-            for (int index = 0; sameGeometry && index < bindings.Length; index++)
+            var manager = world.EntityManager;
+            if (realtime)
             {
-                var binding = bindings[index];
-                var previous = lastBindings[index];
-                sameGeometry = previous.Mesh == binding.Mesh && previous.Material == binding.Material &&
-                    previous.SubMesh == binding.SubMesh &&
-                    previous.HasMaterialMeshIndexRange == binding.HasMaterialMeshIndexRange &&
-                    lastTransforms[index].Value.Equals(transforms[index].Value);
+                // Resolve scalable quality after HDRP is active. The primary ray
+                // counts as depth one, with separate padding for bias and jitter.
+                rayTracingProfile.TryGet<GlobalIllumination>(out var gi);
+                rayTracingProfile.TryGet<ScreenSpaceAmbientOcclusion>(out var ao);
+                effectReach = Mathf.Max(ao.rayLength, gi.rayLength * gi.bounceCount.value) + 2f;
             }
+            else
+                effectReach = 0;
+            bool limitToEffectReach = realtime && !camera.stereoEnabled && float.IsFinite(effectReach);
+            var cullingMatrix = limitToEffectReach ? camera.cullingMatrix : Matrix4x4.identity;
+            using (CompleteMapJobs.Auto())
+            {
+                manager.CompleteDependencyBeforeRO<MaterialMeshInfo>();
+                manager.CompleteDependencyBeforeRO<LocalToWorld>();
+                manager.CompleteDependencyBeforeRO<WorldRenderBounds>();
+            }
+            using var chunks = mapGeometry.ToArchetypeChunkArray(Allocator.TempJob);
+            var entityType = manager.GetEntityTypeHandle();
+            var materialType = manager.GetComponentTypeHandle<MaterialMeshInfo>(true);
+            var transformType = manager.GetComponentTypeHandle<LocalToWorld>(true);
+            var boundsType = manager.GetComponentTypeHandle<WorldRenderBounds>(true);
+            var origin = camera.transform.position;
             attachedCamera = HDCamera.GetOrCreate(camera);
             attachedCamera.rayTracingAccelerationStructure = accelerationStructure;
-            if (sameGeometry && lastOrigin.Equals(origin)) return;
-
-            accelerationStructure.ClearInstances();
-            lastBindings.Clear();
-            lastTransforms.Clear();
-            for (int index = 0; index < bindings.Length; index++)
+            int entityOrder = manager.EntityOrderVersion;
+            if (hasBuilt && entityOrder == lastEntityOrder &&
+                lastLimited == limitToEffectReach && lastReach == effectReach && lastCullingMatrix.Equals(cullingMatrix))
             {
-                var binding = bindings[index];
-                lastBindings.Add(binding);
-                lastTransforms.Add(transforms[index]);
-                if (binding.HasMaterialMeshIndexRange || binding.Mesh <= 0 || binding.Material <= 0) continue;
-                var mesh = graphics.GetMesh(binding.MeshID);
-                var material = graphics.GetMaterial(binding.MaterialID);
-                if (mesh == null || material == null ||
-                    material.GetTag("RenderPipeline", false) != "HDRenderPipeline" ||
-                    material.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT"))
-                    continue;
-
-                bool cutout = material.IsKeywordEnabled("_ALPHATEST_ON");
-                var instance = new RayTracingMeshInstanceConfig
+                bool dirty = false;
+                foreach (var chunk in chunks)
                 {
-                    mesh = mesh,
-                    material = material,
-                    subMeshIndex = binding.SubMesh,
-                    subMeshFlags = RayTracingSubMeshFlags.Enabled |
-                        (cutout ? RayTracingSubMeshFlags.UniqueAnyHitCalls : RayTracingSubMeshFlags.ClosestHitOnly),
-                    enableTriangleCulling = !material.IsKeywordEnabled("_DOUBLESIDED_ON"),
-                    mask = OpaqueMapEffects
-                };
-                accelerationStructure.AddInstance(instance, (Matrix4x4)transforms[index].Value);
+                    if (!chunk.DidChange(ref materialType, lastWorldVersion) &&
+                        !chunk.DidChange(ref transformType, lastWorldVersion) &&
+                        (!limitToEffectReach || !chunk.DidChange(ref boundsType, lastWorldVersion))) continue;
+                    dirty = true;
+                    break;
+                }
+                if (!dirty)
+                {
+                    if (!lastOrigin.Equals(origin)) SubmitBuild(context, origin);
+                    return;
+                }
             }
+            if (limitToEffectReach) GeometryUtility.CalculateFrustumPlanes(cullingMatrix, effectFrustum);
+            lastEntityOrder = entityOrder;
+            lastWorldVersion = manager.GlobalSystemVersion;
+            lastLimited = limitToEffectReach;
+            lastReach = effectReach;
+            lastCullingMatrix = cullingMatrix;
+            bool geometryChanged = !hasBuilt;
+            currentCandidates.Clear();
+            int capacity = 0;
+            foreach (var chunk in chunks) capacity += chunk.Count;
+            if (currentCandidates.Capacity < capacity) currentCandidates.Capacity = capacity;
+            using var candidates = new NativeStream(Mathf.Max(1, chunks.Length), Allocator.TempJob);
+            using (GatherMapInstances.Auto())
+            {
+                var planes = limitToEffectReach ? GetReachPlanes() : default;
+                new GatherCandidatesJob
+                {
+                    Chunks = chunks,
+                    Entities = entityType,
+                    Bindings = materialType,
+                    Transforms = transformType,
+                    Bounds = boundsType,
+                    Planes = planes,
+                    Reach = effectReach,
+                    Previous = previousCandidates.AsReadOnly(),
+                    Current = currentCandidates.AsParallelWriter(),
+                    Candidates = candidates.AsWriter()
+                }.Schedule(chunks.Length, 1).Complete();
+            }
+            using (SyncMapInstances.Auto())
+            {
+                var reader = candidates.AsReader();
+                for (int chunkIndex = 0; chunkIndex < chunks.Length; chunkIndex++)
+                {
+                    int count = reader.BeginForEachIndex(chunkIndex);
+                    for (int index = 0; index < count; index++)
+                    {
+                        var candidate = reader.Read<Candidate>();
+                        if (UsesInstanceBatches)
+                            CollectBatchedInstance(candidate);
+                        else
+                            geometryChanged |= SyncInstance(graphics, candidate.Entity, candidate.Binding, candidate.Transform);
+                    }
+                    reader.EndForEachIndex();
+                }
+                removedInstances.Clear();
+                foreach (var entry in instances)
+                {
+                    if (currentCandidates.ContainsKey(entry.Key)) continue;
+                    removedInstances.Add(entry.Key);
+                    if (UsesInstanceBatches)
+                    {
+                        RemoveBatchedInstance(entry.Key, entry.Value.Binding);
+                        continue;
+                    }
+                    if (entry.Value.Handle == 0)
+                        continue;
+                    accelerationStructure.RemoveInstance(entry.Value.Handle);
+                    geometryChanged = true;
+                }
+                foreach (var entity in removedInstances) instances.Remove(entity);
+                if (UsesInstanceBatches) geometryChanged |= ApplyInstanceBatches(graphics);
+            }
+            (previousCandidates, currentCandidates) = (currentCandidates, previousCandidates);
 
-            accelerationStructure.Build(origin);
-            if (!sameGeometry) pipeline.ResetPathTracing(attachedCamera);
+            if (!geometryChanged && lastOrigin.Equals(origin)) return;
+            SubmitBuild(context, origin);
+            if (geometryChanged && !realtime) pipeline.ResetPathTracing(attachedCamera);
+        }
+
+        private void SubmitBuild(ScriptableRenderContext context, Vector3 origin)
+        {
+            using var submit = SubmitMapBuild.Auto();
+            var build = CommandBufferPool.Get("GTA IV streamed map acceleration structure");
+#if UNITY_EDITOR
+            using (new ProfilingScope(build, ProfileMapBuildGpu ? MapBuildGpu : null))
+#endif
+                build.BuildRayTracingAccelerationStructure(accelerationStructure, origin);
+            context.ExecuteCommandBuffer(build);
+            CommandBufferPool.Release(build);
             lastOrigin = origin;
             hasBuilt = true;
+        }
+
+
+        private bool SyncInstance(EntitiesGraphicsSystem graphics, Entity entity, MaterialMeshInfo binding,
+            LocalToWorld transform)
+        {
+            bool removed = false;
+            if (instances.TryGetValue(entity, out var instance))
+            {
+                if (SameBinding(instance.Binding, binding))
+                {
+                    bool moved = instance.Handle != 0 && !instance.Transform.Value.Equals(transform.Value);
+                    if (moved) accelerationStructure.UpdateInstanceTransform(instance.Handle, (Matrix4x4)transform.Value);
+                    instance.Transform = transform;
+                    instances[entity] = instance;
+                    return moved;
+                }
+                if (instance.Handle != 0)
+                {
+                    accelerationStructure.RemoveInstance(instance.Handle);
+                    removed = true;
+                }
+            }
+            int handle = AddInstance(graphics, binding, transform);
+            instances[entity] = new Instance
+            {
+                Binding = binding, Transform = transform, Handle = handle
+            };
+            return removed || handle != 0;
+        }
+
+        private void ClearMapInstances()
+        {
+            hasBuilt = false;
+            accelerationStructure.ClearInstances();
+            instances.Clear();
+            batches.Clear();
+            changedBatches.Clear();
+            previousCandidates.Clear();
+            currentCandidates.Clear();
+        }
+
+        private static (int Mesh, int Material, ushort SubMesh) GetBatchKey(MaterialMeshInfo binding) =>
+            (binding.Mesh, binding.Material, (ushort)binding.SubMesh);
+
+        private void CollectBatchedInstance(Candidate candidate)
+        {
+            if (instances.TryGetValue(candidate.Entity, out var previous) &&
+                !SameBinding(previous.Binding, candidate.Binding))
+                RemoveBatchedInstance(candidate.Entity, previous.Binding);
+            var key = GetBatchKey(candidate.Binding);
+            if (!batches.TryGetValue(key, out var batch))
+            {
+                batch = new InstanceBatch { Binding = candidate.Binding };
+                batches.Add(key, batch);
+            }
+            batch.Transforms[candidate.Entity] = (Matrix4x4)candidate.Transform.Value;
+            instances[candidate.Entity] = new Instance { Binding = candidate.Binding, Transform = candidate.Transform };
+            changedBatches.Add(key);
+        }
+
+        private void RemoveBatchedInstance(Entity entity, MaterialMeshInfo binding)
+        {
+            var key = GetBatchKey(binding);
+            if (batches.TryGetValue(key, out var batch) && batch.Transforms.Remove(entity))
+                changedBatches.Add(key);
+        }
+
+        private bool ApplyInstanceBatches(EntitiesGraphicsSystem graphics)
+        {
+            bool changed = false;
+            foreach (var key in changedBatches)
+            {
+                var batch = batches[key];
+                if (batch.Handle != 0)
+                {
+                    accelerationStructure.RemoveInstance(batch.Handle);
+                    batch.Handle = 0;
+                    changed = true;
+                }
+                if (batch.Transforms.Count == 0)
+                {
+                    batches.Remove(key);
+                    continue;
+                }
+                if (!TryGetInstanceConfig(graphics, batch.Binding, out var config)) continue;
+                batchTransforms.Clear();
+                foreach (var transform in batch.Transforms.Values)
+                    batchTransforms.Add(new BatchedTransform { objectToWorld = transform });
+                if (batchTransforms.Count == 1)
+                    batch.Handle = accelerationStructure.AddInstance(config, batchTransforms[0].objectToWorld);
+                else
+                {
+                    try
+                    {
+                        batch.Handle = accelerationStructure.AddInstances(config, batchTransforms);
+                    }
+                    catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
+                    {
+                        Debug.LogWarning($"DXR batch submission failed: {exception.Message}");
+                    }
+                    if (batch.Handle == 0) return RestoreIndividualInstances(graphics);
+                }
+                changed |= batch.Handle != 0;
+            }
+            changedBatches.Clear();
+            return changed;
+        }
+
+        private bool RestoreIndividualInstances(EntitiesGraphicsSystem graphics)
+        {
+            batchSubmissionFailed = true;
+            accelerationStructure.ClearInstances();
+            instances.Clear();
+            batches.Clear();
+            changedBatches.Clear();
+            foreach (var item in currentCandidates)
+                SyncInstance(graphics, item.Key, item.Value.Binding, item.Value.Transform);
+            return true;
+        }
+
+        private FixedList512Bytes<float4> GetReachPlanes()
+        {
+            var planes = new FixedList512Bytes<float4>();
+            foreach (var plane in effectFrustum)
+                planes.Add(new float4((float3)plane.normal, plane.distance));
+
+            // Unity orders the planes as left/right, bottom/top, near/far.
+            // Positive sums still contain the frustum. Normalizing the sum
+            // gives a tighter distance bound outside its edges and corners.
+            for (int i = 0; i < 6; i++)
+            for (int j = (i / 2 + 1) * 2; j < 6; j++)
+            {
+                float4 edge = planes[i] + planes[j];
+                AddReachPlane(ref planes, edge);
+                for (int k = (j / 2 + 1) * 2; k < 6; k++)
+                    AddReachPlane(ref planes, edge + planes[k]);
+            }
+            return planes;
+        }
+
+        private static void AddReachPlane(ref FixedList512Bytes<float4> planes, float4 plane)
+        {
+            float length = math.length(plane.xyz);
+            if (length > 0.01f) planes.Add(plane / length);
+        }
+
+        private struct Candidate
+        {
+            public Entity Entity;
+            public MaterialMeshInfo Binding;
+            public LocalToWorld Transform;
+        }
+
+        [BurstCompile]
+        private struct GatherCandidatesJob : IJobParallelFor
+        {
+            [ReadOnly] public NativeArray<ArchetypeChunk> Chunks;
+            [ReadOnly] public EntityTypeHandle Entities;
+            [ReadOnly] public ComponentTypeHandle<MaterialMeshInfo> Bindings;
+            [ReadOnly] public ComponentTypeHandle<LocalToWorld> Transforms;
+            [ReadOnly] public ComponentTypeHandle<WorldRenderBounds> Bounds;
+            public FixedList512Bytes<float4> Planes;
+            public float Reach;
+            [ReadOnly] public NativeParallelHashMap<Entity, Candidate>.ReadOnly Previous;
+            public NativeParallelHashMap<Entity, Candidate>.ParallelWriter Current;
+            public NativeStream.Writer Candidates;
+
+            public void Execute(int chunkIndex)
+            {
+                var chunk = Chunks[chunkIndex];
+                var entities = chunk.GetNativeArray(Entities);
+                var bindings = chunk.GetNativeArray(ref Bindings);
+                var transforms = chunk.GetNativeArray(ref Transforms);
+                var bounds = Planes.Length > 0 ? chunk.GetNativeArray(ref Bounds) : default;
+                Candidates.BeginForEachIndex(chunkIndex);
+                for (int i = 0; i < chunk.Count; i++)
+                {
+                    if (!chunk.IsComponentEnabled(ref Bindings, i)) continue;
+                    var binding = bindings[i];
+                    if (binding.HasMaterialMeshIndexRange || binding.Mesh <= 0 || binding.Material <= 0) continue;
+                    if (bounds.IsCreated && OutsideReach(bounds[i].Value)) continue;
+                    var candidate = new Candidate { Entity = entities[i], Binding = binding, Transform = transforms[i] };
+                    Current.TryAdd(candidate.Entity, candidate);
+                    if (!Previous.TryGetValue(candidate.Entity, out var previous) ||
+                        !SameBinding(previous.Binding, binding) || !previous.Transform.Value.Equals(candidate.Transform.Value))
+                        Candidates.Write(candidate);
+                }
+                Candidates.EndForEachIndex();
+            }
+
+            private bool OutsideReach(AABB bounds)
+            {
+                if (!math.all(math.isfinite(bounds.Center)) || !math.all(bounds.Extents > 0)) return false;
+                const int frustumPlaneCount = 6;
+                bool centerInsideFrustum = true;
+                for (int i = 0; i < frustumPlaneCount; i++)
+                {
+                    float4 plane = Planes[i];
+                    float centerDistance = math.dot(plane.xyz, bounds.Center) + plane.w;
+                    float support = centerDistance + math.dot(math.abs(plane.xyz), bounds.Extents);
+                    if (support < -Reach) return true;
+                    centerInsideFrustum &= centerDistance >= 0;
+                }
+
+                // A point inside the original frustum also satisfies all of its
+                // edge and corner planes, which are positive sums of those faces.
+                if (centerInsideFrustum) return false;
+                for (int i = frustumPlaneCount; i < Planes.Length; i++)
+                {
+                    float4 plane = Planes[i];
+                    float support = math.dot(plane.xyz, bounds.Center) + plane.w +
+                                    math.dot(math.abs(plane.xyz), bounds.Extents);
+                    if (support < -Reach) return true;
+                }
+                return false;
+            }
+
+        }
+
+        private static bool SameBinding(MaterialMeshInfo a, MaterialMeshInfo b) =>
+            a.Mesh == b.Mesh && a.Material == b.Material && a.SubMesh == b.SubMesh &&
+            a.HasMaterialMeshIndexRange == b.HasMaterialMeshIndexRange;
+
+        private int AddInstance(EntitiesGraphicsSystem graphics, MaterialMeshInfo binding, LocalToWorld transform)
+        {
+            return TryGetInstanceConfig(graphics, binding, out var config)
+                ? accelerationStructure.AddInstance(config, (Matrix4x4)transform.Value)
+                : 0;
+        }
+
+        private static bool TryGetInstanceConfig(EntitiesGraphicsSystem graphics, MaterialMeshInfo binding,
+            out RayTracingMeshInstanceConfig config)
+        {
+            config = default;
+            if (binding.HasMaterialMeshIndexRange || binding.Mesh <= 0 || binding.Material <= 0) return false;
+            var mesh = graphics.GetMesh(binding.MeshID);
+            var material = graphics.GetMaterial(binding.MaterialID);
+            if (mesh == null || material == null || material.GetTag("RenderPipeline", false) != "HDRenderPipeline" ||
+                material.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT"))
+                return false;
+
+            bool cutout = material.IsKeywordEnabled("_ALPHATEST_ON") && !HasConstantOpaqueAlpha(material);
+            config = new RayTracingMeshInstanceConfig
+            {
+                mesh = mesh,
+                material = material,
+                subMeshIndex = binding.SubMesh,
+                subMeshFlags = RayTracingSubMeshFlags.Enabled |
+                    (cutout ? RayTracingSubMeshFlags.UniqueAnyHitCalls : RayTracingSubMeshFlags.ClosestHitOnly),
+                enableTriangleCulling = !material.IsKeywordEnabled("_DOUBLESIDED_ON"),
+                mask = OpaqueMapEffects
+            };
+            return true;
+        }
+
+        private static bool HasConstantOpaqueAlpha(Material material)
+        {
+            if (material.shader.name != "HDRP/Lit" ||
+                material.GetTexture("_BaseColorMap") is not Texture2D albedo ||
+                !RageUnityTexture.IsVerifiedOpaque(albedo))
+                return false;
+
+            // Every texel at every uploaded mip has alpha one. The HDRP Lit
+            // alpha remap is therefore independent of UVs and texture filtering.
+            float alpha = Mathf.LerpUnclamped(material.GetFloat("_AlphaRemapMin"),
+                material.GetFloat("_AlphaRemapMax"), material.GetColor("_BaseColor").a);
+            float cutoff = Mathf.Max(material.GetFloat("_AlphaCutoff"), material.GetFloat("_AlphaCutoffShadow"));
+            return alpha > cutoff + 0.001f;
         }
 
         public void Dispose()
@@ -210,6 +609,8 @@ namespace IVUnity.ECS.GameMode
             UnityEngine.Object.Destroy(rayTracingProfile);
             UnityEngine.Object.Destroy(lightingSkyProfile);
             accelerationStructure.Dispose();
+            previousCandidates.Dispose();
+            currentCandidates.Dispose();
         }
     }
 }

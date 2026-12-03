@@ -1,5 +1,6 @@
 using System;
 using Unity.Entities;
+using Unity.Mathematics;
 using Unity.Rendering;
 using UnityEngine;
 
@@ -8,6 +9,7 @@ namespace IVUnity.ECS
     public sealed class FunlandLightmaps : ScriptableObject
     {
         public const string Resource = "FunlandLightmaps/Funland";
+        public const string HdrpResource = "HdrpFunlandLightmaps/Funland";
 
         [Serializable]
         public struct Entry
@@ -21,11 +23,24 @@ namespace IVUnity.ECS
         }
 
         public Entry[] entries;
+        public bool indirectOnly;
     }
 
     [MaterialProperty("_FunlandLightmapST")]
     public struct FunlandLightmapST : IComponentData
     {
         public Vector4 Value;
+    }
+
+    [MaterialProperty("unity_LightmapST")]
+    internal struct FunlandHdrpLightmapST : IComponentData
+    {
+        public float4 Value;
+    }
+
+    [MaterialProperty("unity_LightmapIndex")]
+    internal struct FunlandHdrpLightmapIndex : IComponentData
+    {
+        public float4 Value;
     }
 }

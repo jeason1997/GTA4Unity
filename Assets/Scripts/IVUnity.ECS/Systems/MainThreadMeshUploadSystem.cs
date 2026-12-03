@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using IVUnity.Resolver; // MaterialResolver
 using Unity.Entities;
 using Unity.Mathematics;
+using Unity.Profiling;
 using Unity.Rendering;           // EntitiesGraphicsSystem
 using UnityEngine;
 using UnityEngine.Rendering;     // BatchMeshID, BatchMaterialID
@@ -16,6 +17,9 @@ namespace IVUnity.ECS
     [UpdateInGroup(typeof(WorldAssetSystemGroup))]
     public partial class MainThreadMeshUploadSystem : SystemBase
     {
+        private static readonly ProfilerMarker UploadMeshes = new("GTA4.UploadStreamedMeshes");
+        private static readonly ProfilerMarker CreateStreamedMesh = new("GTA4.CreateStreamedMesh");
+        private static readonly ProfilerMarker RegisterStreamedResources = new("GTA4.RegisterStreamedResources");
         private ModelLoader loader;
         private MeshCache   cache;
         private EntitiesGraphicsSystem graphics;
@@ -40,6 +44,7 @@ namespace IVUnity.ECS
 
         protected override void OnUpdate()
         {
+            using var sample = UploadMeshes.Auto();
             if (loader == null || cache == null) return;
 
             if (graphics == null)
@@ -50,6 +55,7 @@ namespace IVUnity.ECS
 
             var cfg = SystemAPI.GetSingleton<StreamingConfig>();
             int budget = cfg.MaxUploadsPerFrame;
+            bool hardwareMaterials = MaterialResolver.UsesHardwareMaterials;
 
             FlushMissingTextureReport();
 
@@ -71,19 +77,22 @@ namespace IVUnity.ECS
 
                 try
                 {
-                    flatBuffer.Clear();
-
-                    // Embedded-texture fallback: if no .wtd was resolved at bake time, use the
-                    // model's own ShaderGroup.TextureDictionary. Matches the fallback in
-                    // HighPerformanceLoader.ProcessLoadTask:382-410.
-                    var modelNode = result.ModelFile.GetModel(ModelLoader.GetTextures(result));
-                    ModelFlatten.Flatten(modelNode, flatBuffer);
-
-                    var subs = new SubMeshRef[flatBuffer.Count];
-                    for (int i = 0; i < flatBuffer.Count; i++)
+                    var prepared = result.PreparedSubMeshes;
+                    if (prepared == null)
                     {
-                        var f = flatBuffer[i];
-                        var mesh = f.Geometry.GetUnityMesh();
+                        flatBuffer.Clear();
+                        var modelNode = result.ModelFile.GetModel(ModelLoader.GetTextures(result));
+                        ModelFlatten.Flatten(modelNode, flatBuffer);
+                        prepared = flatBuffer;
+                    }
+
+                    var subs = new SubMeshRef[prepared.Count];
+                    for (int i = 0; i < prepared.Count; i++)
+                    {
+                        var f = prepared[i];
+                        Mesh mesh;
+                        using (CreateStreamedMesh.Auto())
+                            mesh = f.Geometry.GetUnityMesh();
 
                         Material mat = null;
                         if (f.Material == null)
@@ -104,10 +113,6 @@ namespace IVUnity.ECS
                             bool normalResolved   = HasRealPixels(f.Material.normalTex);
                             bool specularResolved = HasRealPixels(f.Material.specularTex);
 
-                            Texture2D embedded = diffuseResolved  ? f.Material.mainTex.GetUnityTexture()     : null;
-                            Texture2D normal   = normalResolved   ? f.Material.normalTex.GetUnityTexture()   : null;
-                            Texture2D specular = specularResolved ? f.Material.specularTex.GetUnityTexture() : null;
-
                             if (!diffuseResolved)
                             {
                                 string label = string.IsNullOrEmpty(f.Material.textureName)
@@ -122,7 +127,9 @@ namespace IVUnity.ECS
 
                             if (f.Material.layerTextures != null && f.Material.layerTextures.Length > 1)
                             {
-                                var layers = new Texture2D[f.Material.layerTextures.Length];
+                                // The current HDRP terrain material binds the first layer only.
+                                int layerCount = hardwareMaterials ? 1 : f.Material.layerTextures.Length;
+                                var layers = new Texture2D[layerCount];
                                 for (int li = 0; li < layers.Length; li++)
                                 {
                                     var lt = f.Material.layerTextures[li];
@@ -132,12 +139,20 @@ namespace IVUnity.ECS
                             }
                             else
                             {
+                                var embedded = diffuseResolved ? f.Material.mainTex.GetUnityTexture() : null;
+                                var normal = normalResolved ? f.Material.normalTex.GetUnityTexture() : null;
+                                var specular = specularResolved && !hardwareMaterials ? f.Material.specularTex.GetUnityTexture() : null;
                                 mat = MaterialResolver.Build(f.Material.shaderName, embedded, normal, specular);
                             }
                         }
 
-                        var meshId = graphics.RegisterMesh(mesh);
-                        var matId  = mat != null ? graphics.RegisterMaterial(mat) : default;
+                        BatchMeshID meshId;
+                        BatchMaterialID matId;
+                        using (RegisterStreamedResources.Auto())
+                        {
+                            meshId = graphics.RegisterMesh(mesh);
+                            matId = mat != null ? graphics.RegisterMaterial(mat) : default;
+                        }
 
                         subs[i] = new SubMeshRef
                         {
@@ -211,6 +226,7 @@ namespace IVUnity.ECS
             if (missingCounts.Count == 0) return;
 
             int printed = 0;
+            var report = new System.Text.StringBuilder();
             foreach (var kv in missingCounts)
             {
                 if (printed++ >= MissingLogBudget) break;
@@ -218,10 +234,11 @@ namespace IVUnity.ECS
                 string name = kv.Key.Substring(0, sep);
                 string slot = kv.Key.Substring(sep + 1);
                 uint exampleHash = missingFirstHash[kv.Key];
-                Debug.LogWarning($"[MissingTex] {slot}='{name}' x{kv.Value} (e.g. model 0x{exampleHash:X8})");
+                report.AppendLine($"[MissingTex] {slot}='{name}' x{kv.Value} (e.g. model 0x{exampleHash:X8})");
             }
             if (missingCounts.Count > MissingLogBudget)
-                Debug.LogWarning($"[MissingTex] {missingCounts.Count - MissingLogBudget} more unique entries suppressed.");
+                report.AppendLine($"[MissingTex] {missingCounts.Count - MissingLogBudget} more unique entries suppressed.");
+            Debug.LogWarning(report.ToString());
             missingCounts.Clear();
             missingFirstHash.Clear();
         }
