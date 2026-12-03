@@ -28,8 +28,19 @@ namespace IVUnity.Resolver
         private static readonly Unity.Profiling.ProfilerMarker BindHardwareTextures = new("GTA4.BindMapHdrpTextures");
         private static Material hardwareTemplate;
         private enum HardwareSurface { Opaque, AlphaTest, DoubleSidedAlphaTest, Transparent }
-        private static readonly Dictionary<(HardwareSurface Surface, int SortPriority, bool NormalMap), Material>
+        private enum HardwareEmission { None, SelfLit, Strong, Lit }
+        private static readonly Dictionary<(HardwareSurface Surface, int SortPriority, bool NormalMap, HardwareEmission Emission), Material>
             hardwareVariants = new();
+
+        private static HardwareEmission GetHardwareEmission(string shaderName) => shaderName switch
+        {
+            "GTA IV/gta_emissive" or "GTA IV/gta_emissivenight" or
+            "GTA IV/gta_glass_emissive" or "GTA IV/gta_glass_emissivenight" => HardwareEmission.SelfLit,
+            "GTA IV/gta_emissivestrong" => HardwareEmission.Strong,
+            "GTA IV/gta_normal_spec_reflect_emissive" or
+            "GTA IV/gta_normal_spec_reflect_emissivenight" => HardwareEmission.Lit,
+            _ => HardwareEmission.None
+        };
 #endif
 
         private static readonly HashSet<string> loggedMissing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -139,7 +150,8 @@ namespace IVUnity.Resolver
             int sortPriority = surface == HardwareSurface.Transparent
                 ? queue - (int)UnityEngine.Rendering.RenderQueue.Transparent
                 : 0;
-            var key = (surface, sortPriority, normal != null);
+            var emission = GetHardwareEmission(source.name);
+            var key = (surface, sortPriority, normal != null, emission);
             if (!hardwareVariants.TryGetValue(key, out var variant) || variant == null)
             {
                 variant = new Material(hardwareTemplate) { enableInstancing = true };
@@ -156,6 +168,13 @@ namespace IVUnity.Resolver
                 // HDRP's Lit validation selects the normal-map variant by texture
                 // presence. The placeholder keeps the cache independent of streamed textures.
                 variant.SetTexture("_NormalMap", normal != null ? Texture2D.normalTexture : null);
+                if (emission != HardwareEmission.None)
+                {
+                    variant.SetTexture("_EmissiveColorMap", Texture2D.whiteTexture);
+                    variant.SetColor("_EmissiveColor", Color.white * (emission == HardwareEmission.Strong ? 2f : 1f));
+                    if (emission is HardwareEmission.SelfLit or HardwareEmission.Strong)
+                        variant.SetColor("_BaseColor", new Color(0f, 0f, 0f, 1f));
+                }
                 UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(variant);
                 hardwareVariants[key] = variant;
             }
@@ -170,6 +189,8 @@ namespace IVUnity.Resolver
             {
                 material.SetTexture("_BaseColorMap", albedo);
                 material.SetTexture("_NormalMap", normal);
+                if (emission != HardwareEmission.None)
+                    material.SetTexture("_EmissiveColorMap", albedo != null ? albedo : Texture2D.whiteTexture);
             }
             return material;
 #else

@@ -21,7 +21,8 @@ namespace IVUnity.ECS.GameMode
     internal sealed class StreamedMapRayTracing : IDisposable
     {
         // HDRP 17.3 RayTracingRendererFlag values for opaque hit, shadow, AO, reflection, GI and path tracing.
-        private const uint OpaqueMapEffects = 0x01 | 0x04 | 0x08 | 0x10 | 0x20 | 0x80;
+        private const uint PathTracingEffect = 0x80;
+        private const uint OpaqueMapEffects = 0x01 | 0x04 | 0x08 | 0x10 | 0x20 | PathTracingEffect;
         private static readonly ProfilerMarker UpdateAcceleration = new("GTA4.UpdateRayTracingMap");
         private static readonly ProfilerMarker CompleteMapJobs = new("GTA4.CompleteRayTracingMapDependencies");
         private static readonly ProfilerMarker SyncMapInstances = new("GTA4.SyncRayTracingInstances");
@@ -576,17 +577,18 @@ namespace IVUnity.ECS.GameMode
                 : 0;
         }
 
-        private static bool TryGetInstanceConfig(EntitiesGraphicsSystem graphics, MaterialMeshInfo binding,
+        private bool TryGetInstanceConfig(EntitiesGraphicsSystem graphics, MaterialMeshInfo binding,
             out RayTracingMeshInstanceConfig config)
         {
             config = default;
             if (binding.HasMaterialMeshIndexRange || binding.Mesh <= 0 || binding.Material <= 0) return false;
             var mesh = graphics.GetMesh(binding.MeshID);
             var material = graphics.GetMaterial(binding.MaterialID);
-            if (mesh == null || material == null || material.GetTag("RenderPipeline", false) != "HDRenderPipeline" ||
-                material.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT"))
+            if (mesh == null || material == null || material.GetTag("RenderPipeline", false) != "HDRenderPipeline")
                 return false;
 
+            bool transparent = material.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT");
+            if (transparent && realtime) return false;
             bool cutout = material.IsKeywordEnabled("_ALPHATEST_ON") && !HasConstantOpaqueAlpha(material);
             config = new RayTracingMeshInstanceConfig
             {
@@ -594,9 +596,9 @@ namespace IVUnity.ECS.GameMode
                 material = material,
                 subMeshIndex = binding.SubMesh,
                 subMeshFlags = RayTracingSubMeshFlags.Enabled |
-                    (cutout ? RayTracingSubMeshFlags.UniqueAnyHitCalls : RayTracingSubMeshFlags.ClosestHitOnly),
+                    (transparent || cutout ? RayTracingSubMeshFlags.UniqueAnyHitCalls : RayTracingSubMeshFlags.ClosestHitOnly),
                 enableTriangleCulling = !material.IsKeywordEnabled("_DOUBLESIDED_ON"),
-                mask = OpaqueMapEffects
+                mask = transparent ? PathTracingEffect : OpaqueMapEffects
             };
             return true;
         }
