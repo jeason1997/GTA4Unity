@@ -16,6 +16,8 @@ namespace IVUnity.ECS
             public string WddName;         // if non-null/non-"null", use this instead of ModelFileName with .wdd suffix
             public File ModelFile;         // resolved File reference inside IMG
             public File TextureFile;       // resolved File reference; may be null
+            public RageLib.Models.Resource.DrawableLight[] IdeLights;
+            public uint? VisibilityHours;
             public Item_OBJS Definition;   // IDE metadata
         }
 

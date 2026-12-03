@@ -20,6 +20,24 @@ namespace RageLib.Models.Resource
         public readonly float CoronaBrightness;
         public readonly float FadeDistance;
 
+        public DrawableLight(Vector3 position, Vector3 direction, Color32 color, float range,
+            float intensity, float coronaSize, float innerAngle, float outerAngle, uint flags,
+            byte type, float coronaBrightness, float fadeDistance)
+        {
+            Position = position;
+            Direction = direction;
+            Color = color;
+            Range = range;
+            Intensity = intensity;
+            CoronaSize = coronaSize;
+            InnerAngle = innerAngle;
+            OuterAngle = outerAngle;
+            Flags = flags;
+            Type = type;
+            CoronaBrightness = coronaBrightness;
+            FadeDistance = fadeDistance;
+        }
+
         internal DrawableLight(BinaryReader reader)
         {
             long start = reader.BaseStream.Position;

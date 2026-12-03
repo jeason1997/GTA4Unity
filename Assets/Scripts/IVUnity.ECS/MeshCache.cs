@@ -78,6 +78,8 @@ namespace IVUnity.ECS
     public sealed class ModelLoadResult
     {
         public uint Hash;
+        public RageLib.Models.Resource.DrawableLight[] IdeLights;
+        public bool IsTimedObject;
         public IModelFile ModelFile;       // ModelFile for .wdr, ModelFragTypeFile for .wft
         public System.Collections.Generic.List<FlatSubMesh> PreparedSubMeshes;
         public TextureFile[] Textures;     // null if no texture (legacy V1 path)

@@ -15,8 +15,7 @@ namespace IVUnity.ECS
     /// with shared-component-driven streaming state, and build the ModelCatalog of unique
     /// model metadata. Logic mirrors HighPerformanceLoader.BuildObjectIndex:
     ///   - Indexes Item_OBJS by modelName AND by GTA hash (for hash-only instances).
-    ///   - Merges items_tobj into the dict with flag2 |= 0x80000000 so they're recognized
-    ///     as TOBJ/skipped at instance time.
+    ///   - Preserves the authored hourly visibility of timed objects.
     ///   - Uses inst.unityPosition / inst.unityRotation directly (already coord-corrected).
     ///   - Dedups instances by position rounded to 0.1m + model name.
     ///   - Dynamic extension search across .wdr / .wdd / .wft / .wbn / .wbd.
@@ -62,6 +61,7 @@ namespace IVUnity.ECS
             var objsDict   = new Dictionary<string, Item_OBJS>(System.StringComparer.OrdinalIgnoreCase);
             var objsByHash = new Dictionary<uint, Item_OBJS>();
             var hashToName = new Dictionary<uint, string>();
+            var timedHours = new Dictionary<string, uint>(System.StringComparer.OrdinalIgnoreCase);
 
             foreach (var ide in loader.ideLoader.ides)
             {
@@ -85,11 +85,11 @@ namespace IVUnity.ECS
                 foreach (var tobj in ide.items_tobj)
                 {
                     if (string.IsNullOrEmpty(tobj.modelName)) continue;
-                    var marked = tobj;
-                    marked.flag2 = unchecked((int)0x80000000);
-                    if (!objsDict.ContainsKey(tobj.modelName)) objsDict[tobj.modelName] = marked;
+                    Item_OBJS definition = tobj;
+                    if (objsDict.TryAdd(tobj.modelName, definition))
+                        timedHours.Add(tobj.modelName, (uint)tobj.timedFlags & 0xFFFFFFu);
                     uint h = RageLib.Common.Hasher.Hash(tobj.modelName);
-                    if (!objsByHash.ContainsKey(h)) objsByHash[h] = marked;
+                    if (!objsByHash.ContainsKey(h)) objsByHash[h] = definition;
                     if (!hashToName.ContainsKey(h)) hashToName[h] = tobj.modelName;
                 }
             }
@@ -139,9 +139,6 @@ namespace IVUnity.ECS
             {
                 var def = kv.Value;
 
-                // Skip TOBJ at catalog time — timed objects (emissive windows, night variants).
-                if ((def.flag2 & unchecked((int)0x80000000)) != 0) continue;
-
                 // Prefer the wdd-linked file name if the IDE specifies one; else search by modelName.
                 string modelFileName = null;
                 File modelFile = null;
@@ -182,6 +179,7 @@ namespace IVUnity.ECS
                 }
 
                 uint hash = ModelCatalog.Hash(def.modelName);
+                loader.ideLoader.MapLights.TryGetValue(def.modelName, out var ideLights);
                 catalog.Add(hash, new ModelCatalog.Entry
                 {
                     ModelFileName   = modelFileName,
@@ -190,6 +188,8 @@ namespace IVUnity.ECS
                     ModelFile       = modelFile,
                     TextureFile     = textureFile,
                     Definition      = def,
+                    IdeLights       = ideLights?.ToArray(),
+                    VisibilityHours = timedHours.TryGetValue(def.modelName, out uint hours) ? hours : null,
                 });
                 catalogResolved++;
             }
@@ -236,7 +236,7 @@ namespace IVUnity.ECS
 
             var dedupSet = new HashSet<string>(capacity: totalInstances);
             ulong sourceId = 0;
-            int created = 0, skippedTobj = 0, skippedUnresolved = 0, skippedDuplicate = 0;
+            int created = 0, timedCreated = 0, skippedUnresolved = 0, skippedDuplicate = 0;
 
             // Base placements use local indices. Stream partitions can reference the
             // base WPL's original instance slots, including a shared LOD for many objects.
@@ -308,13 +308,6 @@ namespace IVUnity.ECS
                     if (objDef == null) objsDict.TryGetValue(instanceName, out objDef);
                     inst.name = instanceName;
 
-                    // Skip TOBJ-flagged definitions — timed objects (emissive windows, night variants).
-                    if (objDef != null && (objDef.flag2 & unchecked((int)0x80000000)) != 0)
-                    {
-                        skippedTobj++;
-                        continue;
-                    }
-
                     // MLO interiors: if this INST is an MLO building, create interior
                     // prop entities instead of an entity for the building shell itself.
                     // MLO models aren't standard drawables — they're containers for rooms/props.
@@ -326,7 +319,7 @@ namespace IVUnity.ECS
                         {
                             string propName = prop.ModelName;
                             uint propHash = ModelCatalog.Hash(propName);
-                            if (!catalog.TryGet(propHash, out _)) { mloSkipped++; continue; }
+                            if (!catalog.TryGet(propHash, out var propModel)) { mloSkipped++; continue; }
 
                             RageCoordinates.Compose(
                                 inst.position, inst.rotation,
@@ -339,6 +332,11 @@ namespace IVUnity.ECS
                                 new quaternion(propURot.x, propURot.y, propURot.z, propURot.w),
                                 1f));
                             em.SetComponentData(propEntity, new ModelRef { ModelHash = propHash });
+                            if (propModel.VisibilityHours is uint propHours)
+                            {
+                                em.AddComponentData(propEntity, new MapVisibilityHours { Mask = propHours });
+                                timedCreated++;
+                            }
                             em.SetComponentData(propEntity, new DrawDist { Value = mloDef.drawDistance });
                             em.AddComponentData(propEntity, new BoundRadius { Value = 0f });
                             em.SetComponentData(propEntity, new InstanceOrigin { SourceId = ++sourceId });
@@ -367,7 +365,7 @@ namespace IVUnity.ECS
 
                     // Only create an entity if we have a catalog entry for the model.
                     uint hash = ModelCatalog.Hash(instanceName);
-                    if (!catalog.TryGet(hash, out _))
+                    if (!catalog.TryGet(hash, out var mapModel))
                     {
                         Debug.LogWarning($"[Baker] No catalog: '{instanceName}' (instHash=0x{(uint)inst.hash:X8}) in {ipl.name}");
                         skippedUnresolved++;
@@ -413,6 +411,11 @@ namespace IVUnity.ECS
                         });
                     }
                     em.SetComponentData(entity, new ModelRef { ModelHash = hash });
+                    if (mapModel.VisibilityHours is uint modelHours)
+                    {
+                        em.AddComponentData(entity, new MapVisibilityHours { Mask = modelHours });
+                        timedCreated++;
+                    }
 
                     // Per-entity draw distance from IDE. Default 300 if no IDE entry.
                     float drawDist = 300f;
@@ -668,7 +671,7 @@ namespace IVUnity.ECS
             ApplyTreeGroupBounds(em, treeGroups);
             Debug.Log(
                 $"[Baker] Created {created} root entities " +
-                $"(skipped {skippedUnresolved} unresolved, {skippedTobj} TOBJ, {skippedDuplicate} duplicate) " +
+                $"(skipped {skippedUnresolved} unresolved, {skippedDuplicate} duplicate, {timedCreated} timed objects created) " +
                 $"LOD: {lodLinked} linked ({crossFileLodLinks} across files), {lodTagged} tagged  " +
                 $"Draw distance propagation: multi-pass upward through chains");
 

@@ -92,6 +92,8 @@ namespace IVUnity.ECS
                     CamZ = camZ,
                     LodScale = lodScale,
                     HardSwitch = hardSwitch,
+                    HourBit = GameSettings.MapHourBit,
+                    HoursHandle = GetComponentTypeHandle<MapVisibilityHours>(true),
                     LodRefHandle = GetComponentTypeHandle<LodRef>(true),
                     TransformHandle = GetComponentTypeHandle<LocalTransform>(true),
                     DrawDistHandle = GetComponentTypeHandle<DrawDist>(true),
@@ -120,6 +122,8 @@ namespace IVUnity.ECS
                 CamZ = camZ,
                 LodScale = lodScale,
                 FadeZone = FadeZone,
+                HourBit = GameSettings.MapHourBit,
+                HoursHandle = GetComponentTypeHandle<MapVisibilityHours>(true),
                 EntityHandle = GetEntityTypeHandle(),
                 TransformHandle = GetComponentTypeHandle<LocalTransform>(true),
                 DrawDistHandle = GetComponentTypeHandle<DrawDist>(true),
@@ -161,6 +165,8 @@ namespace IVUnity.ECS
             public bool HardSwitch;
 
             [ReadOnly] public ComponentTypeHandle<LodRef> LodRefHandle;
+            public uint HourBit;
+            [ReadOnly] public ComponentTypeHandle<MapVisibilityHours> HoursHandle;
             [ReadOnly] public ComponentTypeHandle<LocalTransform> TransformHandle;
             [ReadOnly] public ComponentTypeHandle<DrawDist> DrawDistHandle;
             [ReadOnly] public ComponentTypeHandle<BoundRadius> BoundRadiusHandle;
@@ -173,11 +179,13 @@ namespace IVUnity.ECS
                 var lodRefs = chunk.GetNativeArray(ref LodRefHandle);
                 var transforms = chunk.GetNativeArray(ref TransformHandle);
                 var drawDists = chunk.GetNativeArray(ref DrawDistHandle);
+                var hours = chunk.Has(ref HoursHandle) ? chunk.GetNativeArray(ref HoursHandle) : default;
                 bool hasBounds = chunk.Has(ref BoundRadiusHandle);
                 var bounds = hasBounds ? chunk.GetNativeArray(ref BoundRadiusHandle) : default;
 
                 for (int i = 0; i < chunk.Count; i++)
                 {
+                    if (hours.IsCreated && (hours[i].Mask & HourBit) == 0) continue;
                     Entity lod = lodRefs[i].LodEntity;
                     if (lod == Entity.Null) continue;
 
@@ -204,6 +212,8 @@ namespace IVUnity.ECS
             public float CamX, CamZ, LodScale, FadeZone;
 
             [ReadOnly] public EntityTypeHandle EntityHandle;
+            public uint HourBit;
+            [ReadOnly] public ComponentTypeHandle<MapVisibilityHours> HoursHandle;
             [ReadOnly] public ComponentTypeHandle<LocalTransform> TransformHandle;
             [ReadOnly] public ComponentTypeHandle<DrawDist> DrawDistHandle;
             [ReadOnly] public ComponentTypeHandle<BoundRadius> BoundRadiusHandle;
@@ -219,6 +229,7 @@ namespace IVUnity.ECS
                 var entities = chunk.GetNativeArray(EntityHandle);
                 var transforms = chunk.GetNativeArray(ref TransformHandle);
                 var drawDists = chunk.GetNativeArray(ref DrawDistHandle);
+                var hours = chunk.Has(ref HoursHandle) ? chunk.GetNativeArray(ref HoursHandle) : default;
 
                 bool hasBounds = chunk.Has(ref BoundRadiusHandle);
                 var bounds = hasBounds ? chunk.GetNativeArray(ref BoundRadiusHandle) : default;
@@ -231,6 +242,12 @@ namespace IVUnity.ECS
 
                 for (int i = 0; i < chunk.Count; i++)
                 {
+                    if (hours.IsCreated && (hours[i].Mask & HourBit) == 0)
+                    {
+                        FadingMap.TryAdd(entities[i], 0f);
+                        continue;
+                    }
+
                     BoundRadius bound = hasBounds ? bounds[i] : default;
                     float distSq = bound.DistanceSquared(transforms[i].Position, CamX, CamZ);
                     float effectiveDraw = drawDists[i].Value * LodScale + bound.Value;
@@ -311,6 +328,8 @@ namespace IVUnity.ECS
                         if (chunk.IsComponentEnabled(ref RenderHandle, i) != visible)
                             chunk.SetComponentEnabled(ref RenderHandle, i, visible);
                     }
+                    else if (chunk.IsComponentEnabled(ref RenderHandle, i) != (alpha > 0f))
+                        chunk.SetComponentEnabled(ref RenderHandle, i, alpha > 0f);
                     if (alphas[i].Value != alpha)
                         alphas[i] = new StippleAlpha { Value = alpha };
                 }

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 
 public class IDELoader
 {
+    public readonly Dictionary<string, List<RageLib.Models.Resource.DrawableLight>> MapLights =
+        new(StringComparer.OrdinalIgnoreCase);
     public List<IDE> ides = new List<IDE>();
     public Dictionary<string, Item_OBJS> objsDict = new Dictionary<string, Item_OBJS>();
     public Dictionary<string, Item_TOBJ> tobjDict = new Dictionary<string, Item_TOBJ>();
@@ -22,6 +24,13 @@ public class IDELoader
     {
         IDE ide = new IDE(fileName);
         ides.Add(ide);
+        foreach (var effect in ide.items_2dfx)
+        {
+            if (string.IsNullOrEmpty(effect.ModelName)) continue;
+            if (!MapLights.TryGetValue(effect.ModelName, out var lights))
+                MapLights.Add(effect.ModelName, lights = new());
+            if (!lights.Contains(effect.Light)) lights.Add(effect.Light);
+        }
 
         foreach (var obj in ide.items_objs)
         {

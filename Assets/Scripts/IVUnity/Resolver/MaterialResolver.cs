@@ -92,9 +92,10 @@ namespace IVUnity.Resolver
         }
 
         public static Material Build(string shaderName, Texture2D mainTex, Texture2D normalTex, Texture2D specularTex,
-            bool nightFixture = false)
+            bool nightFixture = false, bool authoredVisibility = false)
         {
-            nightFixture |= shaderName == "gta_emissivenight" || shaderName == "GTA IV/gta_emissivenight";
+            nightFixture = !authoredVisibility && (nightFixture ||
+                shaderName == "gta_emissivenight" || shaderName == "GTA IV/gta_emissivenight");
             var key = new MaterialKey(nightFixture ? shaderName + ":night-fixture" : shaderName,
                 mainTex, normalTex, specularTex);
 
@@ -180,7 +181,8 @@ namespace IVUnity.Resolver
                 ? HardwareSurface.Transparent
                 : queue == (int)UnityEngine.Rendering.RenderQueue.AlphaTest
                     ? HardwareSurface.DoubleSidedAlphaTest
-                    : source.name.EndsWith("/gta_default", StringComparison.OrdinalIgnoreCase)
+                    : source.name is "GTA IV/gta_default" or "GTA IV/gta_emissive" or
+                        "GTA IV/gta_emissivenight" or "GTA IV/gta_emissivestrong"
                         ? HardwareSurface.AlphaTest : HardwareSurface.Opaque;
             int sortPriority = surface == HardwareSurface.Transparent
                 ? queue - (int)UnityEngine.Rendering.RenderQueue.Transparent

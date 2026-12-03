@@ -94,7 +94,7 @@ namespace IVUnity.ECS
 
         public static ModelLoadResult ReadModel(uint hash, ModelCatalog.Entry entry)
         {
-            var result = new ModelLoadResult { Hash = hash };
+            var result = new ModelLoadResult { Hash = hash, IdeLights = entry.IdeLights, IsTimedObject = entry.VisibilityHours.HasValue };
 
             // --- Model ---
             try

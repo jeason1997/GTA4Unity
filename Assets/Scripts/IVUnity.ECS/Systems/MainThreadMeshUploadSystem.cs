@@ -87,6 +87,10 @@ namespace IVUnity.ECS
                     }
 
                     entry.Lights = ModelLoader.GetLights(result.ModelFile);
+                    // Many IDE effects mirror the drawable. Use them only when the drawable has no usable light.
+                    if (entry.Lights == null || !System.Array.Exists(entry.Lights,
+                        light => light.Type is 1 or 2 && (StreamedLight.HasIllumination(light) || StreamedLight.HasCorona(light))))
+                        entry.Lights = result.IdeLights;
                     entry.StripLights = StreamedLight.FindStrips(prepared, ref entry.Lights);
                     bool[] nightEmission = null;
                     if (entry.StripLights is { Length: > 0 })
@@ -155,7 +159,7 @@ namespace IVUnity.ECS
                                 var normal = normalResolved ? f.Material.normalTex.GetUnityTexture() : null;
                                 var specular = specularResolved && !hardwareMaterials ? f.Material.specularTex.GetUnityTexture() : null;
                                 mat = MaterialResolver.Build(f.Material.shaderName, embedded, normal, specular,
-                                    nightEmission?[i] == true);
+                                    nightEmission?[i] == true, result.IsTimedObject);
                             }
                         }
 

@@ -31,8 +31,7 @@ public class Item_TOBJ : IDE_Item
         Hashes.table.AddData("hashes", Hasher.Hash(modelName).ToString(), modelName);
     }
 
-    /// <summary>Implicit conversion to Item_OBJS used by the streaming layer to merge TOBJs
-    /// into the main object dictionary (with flag2 set to indicate time-of-day skip).</summary>
+    /// <summary>Shares geometry metadata with ordinary map objects. The hourly mask is stored separately.</summary>
     public static implicit operator Item_OBJS(Item_TOBJ item_TOBJ)
     {
         var obj = new Item_OBJS

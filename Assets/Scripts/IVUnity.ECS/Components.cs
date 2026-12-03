@@ -97,6 +97,12 @@ namespace IVUnity.ECS
         public StreamingStateValue Value;
     }
 
+    public struct MapVisibilityHours : IComponentData
+    {
+        // GTA IV TOBJ stores one visibility bit per clock hour in the lower 24 bits.
+        public uint Mask;
+    }
+
     // ---------- Per-entity draw distance ----------
 
     /// <summary>

@@ -4,6 +4,7 @@ using RageLib.Models.Resource;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
+using Unity.Rendering;
 using Unity.Transforms;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -22,6 +23,12 @@ namespace IVUnity.ECS
         public float Width;
         public bool NightOnly;
         public int SubMesh;
+
+        internal static bool HasIllumination(DrawableLight light) =>
+            light.Range is > 0f and <= 500f && light.Intensity is > 0f and <= 1000f;
+
+        internal static bool HasCorona(DrawableLight light) =>
+            light.CoronaSize is > 0f and <= 100f && light.CoronaBrightness is > 0f and <= 1000f;
 
         public static StreamedLight[] FindStrips(List<FlatSubMesh> meshes, ref DrawableLight[] authored)
         {
@@ -210,7 +217,10 @@ namespace IVUnity.ECS.GameMode
     {
         private const uint NightOnly = 0x40;
         private readonly List<Fixture> pool = new();
+        private const float DistantLightStart = 65f;
         private readonly List<Candidate> candidates = new();
+        private readonly List<Candidate> selected = new();
+        private readonly HashSet<(Entity, int)> selectedKeys = new();
         private readonly Dictionary<(Entity, int), Fixture> active = new();
         private readonly List<(Entity, int)> expired = new();
         private World world;
@@ -236,6 +246,7 @@ namespace IVUnity.ECS.GameMode
             public Vector3 Position;
             public Vector3 Direction;
             public float Distance;
+            public bool InDistantView;
             public Vector3 Span;
             public float Width;
         }
@@ -252,7 +263,7 @@ namespace IVUnity.ECS.GameMode
                 foreach (var fixture in active.Values) fixture.Light.gameObject.SetActive(false);
                 active.Clear();
                 world = currentWorld;
-                sources = world.EntityManager.CreateEntityQuery(typeof(StreamedLight), typeof(LocalToWorld));
+                sources = world.EntityManager.CreateEntityQuery(typeof(StreamedLight), typeof(LocalToWorld), typeof(Child));
             }
             nextUpdate = now + .2f;
             previousPosition = cameraPosition;
@@ -262,10 +273,26 @@ namespace IVUnity.ECS.GameMode
             if (!hdrp) UpdateUrpGlow(night);
 
             var manager = world.EntityManager;
+            float loadDistance = Application.isMobilePlatform ? 120f : 240f;
+            float loadDistanceSquared = loadDistance * loadDistance;
             candidates.Clear();
             using var entities = sources.ToEntityArray(Allocator.Temp);
+            uint hourBit = GameSettings.MapHourBit;
             foreach (var entity in entities)
             {
+                if (manager.HasComponent<MapVisibilityHours>(entity) &&
+                    (manager.GetComponentData<MapVisibilityHours>(entity).Mask & hourBit) == 0) continue;
+                // Follow the renderer's LOD/timed visibility rather than the mesh cache's residency.
+                // Enabled children can still be outside the camera frustum and light surfaces in it.
+                bool visible = false;
+                foreach (var child in manager.GetBuffer<Child>(entity, true))
+                {
+                    if (!manager.HasComponent<MaterialMeshInfo>(child.Value) ||
+                        !manager.IsComponentEnabled<MaterialMeshInfo>(child.Value)) continue;
+                    visible = true;
+                    break;
+                }
+                if (!visible) continue;
                 var transform = manager.GetComponentData<LocalToWorld>(entity).Value;
                 var lights = manager.GetBuffer<StreamedLight>(entity, true);
                 for (int i = 0; i < lights.Length; i++)
@@ -276,28 +303,30 @@ namespace IVUnity.ECS.GameMode
                         if (source.NightOnly && !night) continue;
                         Vector3 center = (Vector3)math.transform(transform, source.Center);
                         Vector3 offset = center - cameraPosition;
-                        if (offset.sqrMagnitude > 105f * 105f) continue;
+                        if (offset.sqrMagnitude > loadDistanceSquared) continue;
                         candidates.Add(new Candidate
                         {
                             Key = (entity, i), Position = center,
                             Direction = (Vector3)math.rotate(transform, new float3(0, -1, 0)),
                             Span = (Vector3)math.rotate(transform, source.Span),
-                            Width = source.Width, Data = source.Value, Distance = .65f * Score(offset, cameraForward, 16f)
+                            Width = source.Width, Data = source.Value, Distance = .65f * Score(offset, cameraForward, 16f),
+                            InDistantView = IsDistantView(offset, cameraForward)
                         });
                         continue;
                     }
                     var light = source.Value;
-                    if (light.Type is not (1 or 2) || !(light.Range > 0f && light.Range <= 500f) ||
-                        !(light.Intensity > 0f && light.Intensity <= 1000f) ||
+                    if (light.Type is not (1 or 2) || (!StreamedLight.HasIllumination(light) && !StreamedLight.HasCorona(light)) ||
                         ((light.Flags & NightOnly) != 0 && !night)) continue;
                     Vector3 position = (Vector3)math.transform(transform, (float3)RageCoordinates.Position(light.Position));
                     Vector3 direction = (Vector3)math.rotate(transform, (float3)RageCoordinates.Position(light.Direction));
-                    float distance = (cameraPosition - position).sqrMagnitude;
-                    if (!(distance <= Mathf.Pow(Mathf.Min(95f, light.Range + 32f), 2))) continue;
+                    Vector3 lightOffset = position - cameraPosition;
+                    float reach = StreamedLight.HasIllumination(light) ? Mathf.Max(loadDistance, light.Range) : loadDistance;
+                    if (!(lightOffset.sqrMagnitude <= reach * reach)) continue;
                     candidates.Add(new Candidate
                     {
                         Key = (entity, i), Data = light, Position = position,
-                        Direction = direction, Distance = Score(position - cameraPosition, cameraForward, light.Range)
+                        Direction = direction, Distance = Score(lightOffset, cameraForward, light.Range),
+                        InDistantView = IsDistantView(lightOffset, cameraForward)
                     });
                 }
             }
@@ -309,25 +338,43 @@ namespace IVUnity.ECS.GameMode
                 return aScore.CompareTo(bScore);
             });
 
-            int count = Mathf.Min(candidates.Count, Application.isMobilePlatform ? 8 : 24);
+            int budget = Application.isMobilePlatform ? 12 : hdrp ? 48 : 32;
+            int distantBudget = budget / 3;
+            selected.Clear();
+            selectedKeys.Clear();
+            // Preserve room for the visible street ahead even in dense blocks.
+            foreach (var candidate in candidates)
+            {
+                if (selected.Count == distantBudget) break;
+                if (!candidate.InDistantView) continue;
+                selected.Add(candidate);
+                selectedKeys.Add(candidate.Key);
+            }
+            foreach (var candidate in candidates)
+            {
+                if (selected.Count == budget) break;
+                if (selectedKeys.Add(candidate.Key)) selected.Add(candidate);
+            }
+
             expired.Clear();
             foreach (var pair in active)
-            {
-                bool selected = false;
-                for (int i = 0; i < count && !selected; i++) selected = candidates[i].Key == pair.Key;
-                if (!selected) expired.Add(pair.Key);
-            }
+                if (!selectedKeys.Contains(pair.Key)) expired.Add(pair.Key);
             foreach (var key in expired)
             {
                 active[key].Light.gameObject.SetActive(false);
                 active.Remove(key);
             }
-            for (int i = 0; i < count; i++)
+            foreach (var candidate in selected)
             {
-                Candidate candidate = candidates[i];
                 if (!active.ContainsKey(candidate.Key))
                     active.Add(candidate.Key, EnableFixture(candidate, hdrp));
             }
+        }
+
+        private static bool IsDistantView(Vector3 offset, Vector3 forward)
+        {
+            float distance = offset.magnitude;
+            return distance >= DistantLightStart && Vector3.Dot(offset, forward) >= .6f * distance;
         }
 
         private static float Score(Vector3 offset, Vector3 forward, float range)
@@ -385,7 +432,8 @@ namespace IVUnity.ECS.GameMode
             bound.transform.SetPositionAndRotation(candidate.Position, Quaternion.LookRotation(forward));
             bound.type = data.Type == 2 ? LightType.Spot : LightType.Point;
             bound.color = data.Color;
-            bound.range = data.Range;
+            bound.enabled = StreamedLight.HasIllumination(data);
+            bound.range = bound.enabled ? data.Range : 1f;
             if (bound.type == LightType.Spot)
             {
                 bound.spotAngle = data.OuterAngle > 0f && data.OuterAngle <= 179f ? data.OuterAngle : 60f;
@@ -393,11 +441,11 @@ namespace IVUnity.ECS.GameMode
             }
             // GTA IV intensity is an engine multiplier. URP and HDRP use different light units.
             if (hdrp) bound.lightUnit = LightUnit.Candela;
-            bound.intensity = data.Intensity * (hdrp ? 1.2f : .28f);
+            bound.intensity = bound.enabled ? data.Intensity * (hdrp ? 1.2f : .28f) : 0f;
             bound.shadows = LightShadows.None;
 
             var flare = fixture.Corona;
-            flare.enabled = data.CoronaSize > 0f && data.CoronaBrightness > 0f;
+            flare.enabled = StreamedLight.HasCorona(data);
             if (flare.enabled)
             {
                 if (corona == null)
@@ -412,7 +460,7 @@ namespace IVUnity.ECS.GameMode
                 flare.lensFlareData = corona;
                 flare.scale = Mathf.Clamp(data.CoronaSize, .12f, 3f);
                 flare.intensity = Mathf.Min(data.CoronaBrightness * .45f, 2f);
-                flare.maxAttenuationDistance = data.FadeDistance is > 0f and < 140f ? data.FadeDistance : 90f;
+                flare.maxAttenuationDistance = data.FadeDistance is > 0f and <= 500f ? data.FadeDistance : 140f;
                 flare.maxAttenuationScale = 28f;
                 flare.attenuationByLightShape = false;
                 flare.useOcclusion = true;
@@ -426,6 +474,7 @@ namespace IVUnity.ECS.GameMode
         private static void ConfigureStrip(Fixture fixture, Candidate strip, bool hdrp)
         {
             var light = fixture.Light;
+            light.enabled = true;
             var rotation = Quaternion.LookRotation(strip.Direction, Vector3.Cross(strip.Direction, strip.Span));
             light.transform.SetPositionAndRotation(strip.Position, rotation);
             light.color = strip.Data.Type == 1 ? (Color)strip.Data.Color : new Color(1f, .91f, .72f);

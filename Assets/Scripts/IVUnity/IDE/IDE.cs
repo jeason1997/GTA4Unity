@@ -94,7 +94,7 @@ public class IDE
 
             IDE_Item item = readItem switch
             {
-                IDEReader.i2DFX => new Item_2DFX(),
+                IDEReader.i2DFX => Track(items_2dfx, new Item_2DFX()),
                 IDEReader.iANIM => Track(items_anim, new Item_ANIM()),
                 IDEReader.iCARS => Track(items_cars, new Item_CARS()),
                 IDEReader.iHIER => new Item_HIER(),
@@ -114,7 +114,8 @@ public class IDE
             try
             {
                 var parser = new LineParser(line);
-                item.Read(ref parser);
+                if (item is Item_2DFX effect) effect.ReadLight(line);
+                else item.Read(ref parser);
             }
             catch (Exception ex)
             {
