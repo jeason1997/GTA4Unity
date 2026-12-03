@@ -162,13 +162,13 @@ namespace IVUnity.ECS.GameMode
 #endif
             cameraData.customRenderingSettings = true;
             foreach (var field in new[] { FrameSettingsField.RayTracing, FrameSettingsField.SSGI, FrameSettingsField.SSAO,
-                FrameSettingsField.Postprocess, FrameSettingsField.ExposureControl, FrameSettingsField.ShadowMaps,
-                FrameSettingsField.ScreenSpaceShadows })
+                FrameSettingsField.Postprocess, FrameSettingsField.ExposureControl, FrameSettingsField.ShadowMaps })
             {
                 cameraData.renderingPathCustomFrameSettings.SetEnabled(field, true);
                 cameraData.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)field] = true;
             }
             cameraData.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)FrameSettingsField.SSR] = true;
+            cameraData.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)FrameSettingsField.ScreenSpaceShadows] = true;
         }
 
         public void SetMode(int mode)
@@ -184,6 +184,7 @@ namespace IVUnity.ECS.GameMode
             }
             gi.enable.Override(realtime);
             cameraData.renderingPathCustomFrameSettings.SetEnabled(FrameSettingsField.SSR, realtime);
+            cameraData.renderingPathCustomFrameSettings.SetEnabled(FrameSettingsField.ScreenSpaceShadows, realtime);
             reflections.enabled.Override(realtime);
             path.enable.Override(mode == GameSettings.PathTracing);
         }
