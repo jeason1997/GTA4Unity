@@ -23,8 +23,12 @@ namespace IVUnity.ECS.GameMode
         private int appliedRenderPercent = -1;
         private bool appliedFsr;
         private readonly Light sun;
+        private readonly HDAdditionalLightData sunData;
         private readonly float previousIntensity;
         private readonly LightUnit previousUnit;
+        private readonly bool previousScreenSpaceShadows;
+        private readonly bool previousRayTracedShadows;
+        private readonly float previousSunConeAngle;
 
         public static bool Available => GameSettings.HardwareLightingPlatform &&
             SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D12 &&
@@ -52,8 +56,10 @@ namespace IVUnity.ECS.GameMode
             {
                 previousIntensity = sun.intensity;
                 previousUnit = sun.lightUnit;
-                if (!sun.TryGetComponent<HDAdditionalLightData>(out _))
-                    sun.gameObject.AddComponent<HDAdditionalLightData>();
+                sunData = sun.GetComponent<HDAdditionalLightData>() ?? sun.gameObject.AddComponent<HDAdditionalLightData>();
+                previousScreenSpaceShadows = sunData.useScreenSpaceShadows;
+                previousRayTracedShadows = sunData.useRayTracedShadows;
+                previousSunConeAngle = sunData.sunLightConeAngle;
                 sun.lightUnit = LightUnit.Lux;
                 sun.intensity = previousIntensity * Mathf.PI;
             }
@@ -92,6 +98,13 @@ namespace IVUnity.ECS.GameMode
 
         public void Apply(int mode, DisplayOptions display)
         {
+            if (sunData != null)
+            {
+                bool realtimeRayTracing = mode == GameSettings.RealtimeRayTracing;
+                sunData.useScreenSpaceShadows = realtimeRayTracing || previousScreenSpaceShadows;
+                sunData.useRayTracedShadows = realtimeRayTracing || previousRayTracedShadows;
+                sunData.sunLightConeAngle = realtimeRayTracing ? 0.53f : previousSunConeAngle;
+            }
             geometry.SetMode(mode);
             int pathPercent = mode == GameSettings.PathTracing ? display.renderPercent : 100;
             if (pathPercent < 100)
@@ -175,6 +188,9 @@ namespace IVUnity.ECS.GameMode
             UnityEngine.Object.Destroy(pipeline);
             if (sun != null)
             {
+                sunData.useScreenSpaceShadows = previousScreenSpaceShadows;
+                sunData.useRayTracedShadows = previousRayTracedShadows;
+                sunData.sunLightConeAngle = previousSunConeAngle;
                 sun.lightUnit = previousUnit;
                 sun.intensity = previousIntensity;
             }

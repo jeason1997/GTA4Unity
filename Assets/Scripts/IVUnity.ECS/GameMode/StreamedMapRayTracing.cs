@@ -20,8 +20,8 @@ namespace IVUnity.ECS.GameMode
 {
     internal sealed class StreamedMapRayTracing : IDisposable
     {
-        // HDRP 17.3 RayTracingRendererFlag values for opaque hit, shadow, AO, GI and path tracing.
-        private const uint OpaqueMapEffects = 0x01 | 0x04 | 0x08 | 0x20 | 0x80;
+        // HDRP 17.3 RayTracingRendererFlag values for opaque hit, shadow, AO, reflection, GI and path tracing.
+        private const uint OpaqueMapEffects = 0x01 | 0x04 | 0x08 | 0x10 | 0x20 | 0x80;
         private static readonly ProfilerMarker UpdateAcceleration = new("GTA4.UpdateRayTracingMap");
         private static readonly ProfilerMarker CompleteMapJobs = new("GTA4.CompleteRayTracingMapDependencies");
         private static readonly ProfilerMarker SyncMapInstances = new("GTA4.SyncRayTracingInstances");
@@ -138,7 +138,20 @@ namespace IVUnity.ECS.GameMode
             gi.textureLodBias.Override(3);
             gi.ambientProbeDimmer.Override(0.2f);
             gi.bounceCount.Override(3);
-            rayTracingProfile.Add<IndirectLightingController>();
+            var reflections = rayTracingProfile.Add<ScreenSpaceReflection>(true);
+            reflections.enabledTransparent.Override(false);
+            reflections.tracing.Override(RayCastingMode.RayTracing);
+            reflections.mode.Override(RayTracingMode.Quality);
+            reflections.reflectSky.Override(true);
+            reflections.rayMiss.Override(RayTracingFallbackHierachy.Sky);
+            // Use sky on ray misses. At the recursion limit keep the hit surface lighting.
+            reflections.lastBounceFallbackHierarchy.Override(RayTracingFallbackHierachy.None);
+            reflections.ambientProbeDimmer.Override(0.5f);
+            // Trace rough roads as well as polished surfaces so the bridge can occlude reflected sky.
+            reflections.minSmoothness = 0f;
+            reflections.smoothnessFadeStart = 0f;
+            reflections.sampleCount.Override(2);
+            reflections.bounceCount.Override(2);
             var path = rayTracingProfile.Add<PathTracing>();
             path.maximumSamples.Override(64);
 #if UNITY_64
@@ -149,18 +162,20 @@ namespace IVUnity.ECS.GameMode
 #endif
             cameraData.customRenderingSettings = true;
             foreach (var field in new[] { FrameSettingsField.RayTracing, FrameSettingsField.SSGI, FrameSettingsField.SSAO,
-                FrameSettingsField.Postprocess, FrameSettingsField.ExposureControl, FrameSettingsField.ShadowMaps })
+                FrameSettingsField.Postprocess, FrameSettingsField.ExposureControl, FrameSettingsField.ShadowMaps,
+                FrameSettingsField.ScreenSpaceShadows })
             {
                 cameraData.renderingPathCustomFrameSettings.SetEnabled(field, true);
                 cameraData.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)field] = true;
             }
+            cameraData.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)FrameSettingsField.SSR] = true;
         }
 
         public void SetMode(int mode)
         {
             rayTracingProfile.TryGet<GlobalIllumination>(out var gi);
             rayTracingProfile.TryGet<PathTracing>(out var path);
-            rayTracingProfile.TryGet<IndirectLightingController>(out var indirect);
+            rayTracingProfile.TryGet<ScreenSpaceReflection>(out var reflections);
             bool requestedRealtime = mode == GameSettings.RealtimeRayTracing;
             if (realtime != requestedRealtime)
             {
@@ -168,9 +183,9 @@ namespace IVUnity.ECS.GameMode
                 ClearMapInstances();
             }
             gi.enable.Override(realtime);
+            cameraData.renderingPathCustomFrameSettings.SetEnabled(FrameSettingsField.SSR, realtime);
+            reflections.enabled.Override(realtime);
             path.enable.Override(mode == GameSettings.PathTracing);
-            indirect.indirectDiffuseLightingMultiplier.overrideState = realtime;
-            indirect.indirectDiffuseLightingMultiplier.value = realtime ? 1.3f : 1f;
         }
 
         private void BuildForCamera(ScriptableRenderContext context, Camera renderingCamera)
@@ -206,7 +221,9 @@ namespace IVUnity.ECS.GameMode
                 // counts as depth one, with separate padding for bias and jitter.
                 rayTracingProfile.TryGet<GlobalIllumination>(out var gi);
                 rayTracingProfile.TryGet<ScreenSpaceAmbientOcclusion>(out var ao);
-                effectReach = Mathf.Max(ao.rayLength, gi.rayLength * gi.bounceCount.value) + 2f;
+                rayTracingProfile.TryGet<ScreenSpaceReflection>(out var reflections);
+                effectReach = Mathf.Max(ao.rayLength, Mathf.Max(gi.rayLength * gi.bounceCount.value,
+                    reflections.rayLength * reflections.bounceCount.value)) + 2f;
             }
             else
                 effectReach = 0;
