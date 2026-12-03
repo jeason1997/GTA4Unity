@@ -22,7 +22,7 @@ Shader "Skybox/ProceduralSky"
         _SunGlowIntensity   ("Sun Glow Intensity",  Range(0.0, 3.0))    = 1.5
 
         [Header(Moon)]
-        _MoonSize           ("Moon Size",           Range(0.01, 0.15))  = 0.05
+        _MoonSize           ("Moon Diameter (degrees)", Range(0.1, 3.0)) = 0.53
         _MoonGlow           ("Moon Glow",           Range(0.0, 2.0))    = 0.5
 
         [Header(Stars)]

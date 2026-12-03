@@ -158,7 +158,7 @@ Material:
     - _MieG: 0.5
     - _MieStrength: 0.00754
     - _MoonGlow: 0.5
-    - _MoonSize: 0.05
+    - _MoonSize: 0.53
     - _OcclusionStrength: 1
     - _OzoneStrength: 1.5
     - _Parallax: 0.005
