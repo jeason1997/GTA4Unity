@@ -394,9 +394,9 @@ namespace IVUnity.ECS.GameMode
                 urpGlow.priority = 10f;
                 urpGlowProfile = ScriptableObject.CreateInstance<VolumeProfile>();
                 var bloom = urpGlowProfile.Add<UnityEngine.Rendering.Universal.Bloom>();
-                bloom.threshold.Override(.88f);
-                bloom.intensity.Override(.24f);
-                bloom.scatter.Override(.55f);
+                bloom.threshold.Override(1f);
+                bloom.intensity.Override(.38f);
+                bloom.scatter.Override(.64f);
                 urpGlow.sharedProfile = urpGlowProfile;
             }
             if (urpGlow != null) urpGlow.enabled = night;
@@ -441,7 +441,10 @@ namespace IVUnity.ECS.GameMode
             }
             // GTA IV intensity is an engine multiplier. URP and HDRP use different light units.
             if (hdrp) bound.lightUnit = LightUnit.Candela;
-            bound.intensity = bound.enabled ? data.Intensity * (hdrp ? 1.2f : .28f) : 0f;
+            // Use the authored cone/range. Stronger fixture lights also need more energy
+            // than ground-level fill points, whose highlights are already concentrated.
+            float calibration = bound.type == LightType.Spot ? (hdrp ? 1.85f : .39f) : (hdrp ? 1.2f : .28f);
+            bound.intensity = bound.enabled ? data.Intensity * calibration : 0f;
             bound.shadows = LightShadows.None;
 
             var flare = fixture.Corona;
@@ -459,7 +462,7 @@ namespace IVUnity.ECS.GameMode
                 }
                 flare.lensFlareData = corona;
                 flare.scale = Mathf.Clamp(data.CoronaSize, .12f, 3f);
-                flare.intensity = Mathf.Min(data.CoronaBrightness * .45f, 2f);
+                flare.intensity = Mathf.Min(data.CoronaBrightness * .65f, 2.5f);
                 flare.maxAttenuationDistance = data.FadeDistance is > 0f and <= 500f ? data.FadeDistance : 140f;
                 flare.maxAttenuationScale = 28f;
                 flare.attenuationByLightShape = false;
@@ -485,14 +488,14 @@ namespace IVUnity.ECS.GameMode
                 light.type = LightType.Rectangle;
                 light.areaSize = new Vector2(strip.Span.magnitude, Mathf.Max(strip.Width, .12f));
                 light.lightUnit = LightUnit.Nits;
-                light.intensity = 70f;
+                light.intensity = 100f;
                 return;
             }
 
             light.type = LightType.Spot;
             light.innerSpotAngle = 18f;
             light.spotAngle = 105f;
-            light.intensity = 7f;
+            light.intensity = 9f;
             if (fixture.StripSpots == null)
             {
                 fixture.StripSpots = new Light[2];

@@ -122,11 +122,11 @@ namespace IVUnity.ECS.GameMode
             exposure.mode.Override(ExposureMode.Fixed);
             exposure.fixedExposure.Override(0);
             exposure.compensation.Override(0);
-            rayTracingProfile.Add<Tonemapping>().mode.Override(TonemappingMode.None);
+            rayTracingProfile.Add<Tonemapping>();
             var bloom = rayTracingProfile.Add<Bloom>();
-            bloom.intensity.Override(GameSettings.NightLightsEnabled ? .24f : 0f);
-            bloom.threshold.Override(.88f);
-            bloom.scatter.Override(.55f);
+            bloom.threshold.Override(1f);
+            bloom.scatter.Override(.64f);
+            UpdateNightPostProcessing();
             rayTracingProfile.Add<Fog>().enabled.Override(false);
             var ao = rayTracingProfile.Add<ScreenSpaceAmbientOcclusion>(true);
             ao.intensity.Override(1.65f);
@@ -207,8 +207,16 @@ namespace IVUnity.ECS.GameMode
             fog.meanFreePath.Override(environment.FogDistance > 0f ? environment.FogDistance : 400f);
             fog.baseHeight.Override(60f);
             fog.maximumHeight.Override(130f);
+            UpdateNightPostProcessing();
+        }
+
+        private void UpdateNightPostProcessing()
+        {
+            bool night = GameSettings.NightLightsEnabled;
             rayTracingProfile.TryGet<Bloom>(out var bloom);
-            bloom.intensity.Override(GameSettings.NightLightsEnabled ? .24f : 0f);
+            bloom.intensity.Override(night ? .43f : 0f);
+            rayTracingProfile.TryGet<Tonemapping>(out var tonemapping);
+            tonemapping.mode.Override(night ? TonemappingMode.Neutral : TonemappingMode.None);
         }
 
         private void BuildForCamera(ScriptableRenderContext context, Camera renderingCamera)

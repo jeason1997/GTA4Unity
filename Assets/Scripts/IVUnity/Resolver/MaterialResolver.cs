@@ -23,6 +23,7 @@ namespace IVUnity.Resolver
             new Dictionary<MaterialKey, Material>(MaterialKey.Comparer);
         private static readonly object cacheLock = new object();
         private static readonly Dictionary<Material, Color> nightMaterials = new();
+        private static readonly Dictionary<Material, Color> emissiveMaterials = new();
         private static bool nightEmissionEnabled;
 
         public static void SetNightEmission(bool enabled)
@@ -31,7 +32,12 @@ namespace IVUnity.Resolver
             nightEmissionEnabled = enabled;
             foreach (var entry in nightMaterials)
                 if (entry.Key != null) ApplyNightEmission(entry.Key, entry.Value);
+            foreach (var entry in emissiveMaterials)
+                if (entry.Key != null) entry.Key.SetColor("_EmissiveColor", EmissiveColorForTime(entry.Value));
         }
+
+        private static Color EmissiveColorForTime(Color authored) =>
+            nightEmissionEnabled ? authored * (authored.maxColorComponent > 1f ? 1.55f : 2.4f) : authored;
 
         private static void ApplyNightEmission(Material material, Color emission)
         {
@@ -40,7 +46,7 @@ namespace IVUnity.Resolver
                 material.SetFloat("_NightFixtureEmission", nightEmissionEnabled ? 1f : 0f);
                 return;
             }
-            material.SetColor("_EmissiveColor", nightEmissionEnabled ? emission : Color.black);
+            material.SetColor("_EmissiveColor", nightEmissionEnabled ? EmissiveColorForTime(emission) : Color.black);
             material.SetColor("_BaseColor", nightEmissionEnabled ? new Color(0f, 0f, 0f, 1f) : Color.white);
         }
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
@@ -76,6 +82,7 @@ namespace IVUnity.Resolver
             {
                 cache.Clear();
                 nightMaterials.Clear();
+                emissiveMaterials.Clear();
             }
         }
 
@@ -87,6 +94,7 @@ namespace IVUnity.Resolver
             {
                 cache.Clear();
                 nightMaterials.Clear();
+                emissiveMaterials.Clear();
             }
             loggedMissing.Clear();
         }
@@ -117,6 +125,15 @@ namespace IVUnity.Resolver
                     var emission = mat.HasProperty("_EmissiveColor") ? mat.GetColor("_EmissiveColor") : Color.black;
                     nightMaterials.Add(mat, emission);
                     ApplyNightEmission(mat, emission);
+                }
+                else if (mat.HasProperty("_EmissiveColor"))
+                {
+                    var emission = mat.GetColor("_EmissiveColor");
+                    if (emission.maxColorComponent > 0f)
+                    {
+                        emissiveMaterials.Add(mat, emission);
+                        mat.SetColor("_EmissiveColor", EmissiveColorForTime(emission));
+                    }
                 }
                 cache[key] = mat;
                 return mat;
