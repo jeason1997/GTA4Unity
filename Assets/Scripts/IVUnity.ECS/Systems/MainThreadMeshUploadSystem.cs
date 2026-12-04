@@ -114,10 +114,13 @@ namespace IVUnity.ECS
                     for (int i = 0; i < prepared.Count; i++)
                     {
                         var f = prepared[i];
+                        bool upwardSurface = hardwareMaterials && IsMostlyUpward(f.Geometry.normals);
+                        bool pavement = upwardSurface || (hardwareMaterials &&
+                            MaterialResolver.IsPavementTexture(f.Material?.textureName));
                         Mesh mesh;
                         using (CreateStreamedMesh.Auto())
                             mesh = hardwareMaterials
-                                ? f.Geometry.GetUnityMesh(HasRealPixels(f.Material?.normalTex), f.Material?.layerTextures?.Length ?? 0)
+                                ? f.Geometry.GetUnityMesh(pavement || HasRealPixels(f.Material?.normalTex), f.Material?.layerTextures?.Length ?? 0)
                                 : f.Geometry.GetUnityMesh();
 
                         Material mat = null;
@@ -172,7 +175,7 @@ namespace IVUnity.ECS
                                 mat = MaterialResolver.Build(f.Material.shaderName, embedded, normal, specular,
                                     nightEmission?[i] == true || streetLampEmission, result.IsTimedObject, streetLampEmission,
                                     f.Material.alphaEmission, f.Material.emissiveMultiplier,
-                                    upwardSurface: hardwareMaterials && IsMostlyUpward(f.Geometry.normals));
+                                    upwardSurface: upwardSurface);
                             }
                         }
 

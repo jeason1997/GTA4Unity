@@ -30,14 +30,23 @@ namespace IVUnity.Resolver
         private static readonly Dictionary<Material, float> pavementMaterials = new();
         private static float roadWetness;
         private static float roadPuddles;
+        private static float roadNormalStrength;
+        private static float roadSmoothness;
         private static Texture2D puddleCoverage;
+        private static Texture2D pavementDetailNormals;
+        private static Material emissionMaskBlit;
+        private static readonly Dictionary<Texture2D, RenderTexture> maskedEmission = new();
+        private static readonly Dictionary<Material, Texture2D> alphaEmitters = new();
 #endif
-        public static void SetWetSurfaces(float wetness, float puddles)
+        public static void SetWetSurfaces(float wetness, float puddles, float normalStrength, float smoothness)
         {
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
-            if (roadWetness == wetness && roadPuddles == puddles) return;
+            if (roadWetness == wetness && roadPuddles == puddles &&
+                roadNormalStrength == normalStrength && roadSmoothness == smoothness) return;
             roadWetness = wetness;
             roadPuddles = puddles;
+            roadNormalStrength = normalStrength;
+            roadSmoothness = smoothness;
             foreach (var entry in pavementMaterials)
                 if (entry.Key != null) ApplyPavementWetness(entry.Key, entry.Value);
 #endif
@@ -46,7 +55,7 @@ namespace IVUnity.Resolver
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
         private static void ApplyPavementWetness(Material material, float drySmoothness)
         {
-            float pavement = Mathf.Lerp(drySmoothness, .78f, roadWetness);
+            float pavement = Mathf.Lerp(drySmoothness, roadSmoothness, roadWetness);
             material.SetFloat("_Smoothness", pavement);
             if (roadPuddles > 0f)
             {
@@ -59,10 +68,53 @@ namespace IVUnity.Resolver
             else
             {
                 material.SetTexture("_MaskMap", null);
+                material.SetFloat("_SmoothnessRemapMin", 0f);
+                material.SetFloat("_SmoothnessRemapMax", 1f);
                 material.DisableKeyword("_MASKMAP");
             }
+            bool wet = roadWetness > 0f && roadNormalStrength > 0f;
+            if (wet && pavementDetailNormals == null) pavementDetailNormals = CreatePavementDetailNormals();
+            material.SetTexture("_DetailMap", wet ? pavementDetailNormals : null);
+            material.SetTextureScale("_DetailMap", Vector2.one * 3f);
+            material.SetFloat("_DetailNormalScale", roadWetness * roadNormalStrength * .48f);
+            material.SetFloat("_DetailAlbedoScale", 0f);
+            material.SetFloat("_DetailSmoothnessScale", 0f);
+            UnityEngine.Rendering.CoreUtils.SetKeyword(material, "_DETAIL_MAP", wet);
+            UnityEngine.Rendering.CoreUtils.SetKeyword(material, "_NORMALMAP",
+                wet || material.GetTexture("_NormalMap") != Texture2D.normalTexture);
             float tint = Mathf.Lerp(1f, .72f, Mathf.Max(roadWetness, roadPuddles * .3f));
             material.SetColor("_BaseColor", new Color(tint, tint, tint, 1f));
+        }
+
+        private static Texture2D CreatePavementDetailNormals()
+        {
+            const int size = 64;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true, true)
+            {
+                name = "Wet pavement aggregate detail normals",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 8
+            };
+            var heights = new float[size * size];
+            var random = new System.Random(4171);
+            for (int i = 0; i < heights.Length; i++) heights[i] = (float)random.NextDouble();
+
+            var pixels = new Color32[heights.Length];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float dx = Height(x - 1, y) - Height(x + 1, y);
+                float dy = Height(x, y - 1) - Height(x, y + 1);
+                var normal = new Vector3(dx * .53f, dy * .53f, 1f).normalized;
+                // HDRP detail maps store tangent-space normal XY in alpha and green.
+                pixels[y * size + x] = new Color(.5f, normal.y * .5f + .5f, .5f, normal.x * .5f + .5f);
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply(true, true);
+            return texture;
+
+            float Height(int x, int y) => heights[((y + size) % size) * size + (x + size) % size];
         }
 
         private static Texture2D CreatePuddleCoverage()
@@ -92,23 +144,73 @@ namespace IVUnity.Resolver
             return texture;
         }
 
-        private static bool IsPavement(Texture2D albedo)
+        private static void BindAlphaEmission(Material material, Texture2D source)
         {
-            if (albedo == null) return false;
-            string name = albedo.name;
-            return name.Contains("road", StringComparison.OrdinalIgnoreCase)
-                || name.Contains("asphalt", StringComparison.OrdinalIgnoreCase)
-                || name.Contains("tarmac", StringComparison.OrdinalIgnoreCase)
+            // Raster blending applies opacity to emission. HDRP's Lit path hit
+            // adds emission before sampling transmission, so mask it explicitly.
+            if (realtimeRayTracing)
+            {
+                material.SetTexture("_EmissiveColorMap", source);
+                return;
+            }
+            if (!maskedEmission.TryGetValue(source, out var masked) || masked == null)
+            {
+                if (emissionMaskBlit == null)
+                    emissionMaskBlit = new Material(Shader.Find("Hidden/GTA IV/MaskEmission"));
+                masked = new RenderTexture(source.width, source.height, 0, RenderTextureFormat.ARGB32,
+                    RenderTextureReadWrite.Linear)
+                {
+                    name = source.name + " (masked emission)",
+                    wrapMode = source.wrapMode,
+                    filterMode = source.filterMode,
+                    useMipMap = source.mipmapCount > 1,
+                    autoGenerateMips = false
+                };
+                var active = RenderTexture.active;
+                try
+                {
+                    Graphics.Blit(source, masked, emissionMaskBlit);
+                    if (masked.useMipMap) masked.GenerateMips();
+                }
+                finally { RenderTexture.active = active; }
+                maskedEmission[source] = masked;
+            }
+            material.SetTexture("_EmissiveColorMap", masked);
+        }
+
+        private static void ClearAlphaEmission()
+        {
+            alphaEmitters.Clear();
+            foreach (var texture in maskedEmission.Values)
+                if (texture != null) UnityEngine.Object.Destroy(texture);
+            maskedEmission.Clear();
+            if (emissionMaskBlit != null) UnityEngine.Object.Destroy(emissionMaskBlit);
+            emissionMaskBlit = null;
+        }
+
+#endif
+        internal static bool IsPavementTexture(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return IsRoadTexture(name)
                 || name.Contains("sidewalk", StringComparison.OrdinalIgnoreCase)
                 || name.Contains("pavement", StringComparison.OrdinalIgnoreCase);
         }
-#endif
+
+        private static bool IsRoadTexture(string name) =>
+            name != null && (name.Contains("road", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("asphalt", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("tarmac", StringComparison.OrdinalIgnoreCase));
 
         public static void SetNightEmission(bool enabled, bool realtime)
         {
             if (nightEmissionEnabled == enabled && realtimeRayTracing == realtime) return;
             nightEmissionEnabled = enabled;
             realtimeRayTracing = realtime;
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            foreach (var entry in alphaEmitters)
+                if (entry.Key != null) BindAlphaEmission(entry.Key, entry.Value);
+#endif
             foreach (var entry in nightMaterials)
                 if (entry.Key != null) ApplyNightEmission(entry.Key, entry.Value.Emission, entry.Value.StreetLamp, entry.Value.AlphaEmission);
             foreach (var entry in emissiveMaterials)
@@ -171,6 +273,7 @@ namespace IVUnity.Resolver
                 emissiveMaterials.Clear();
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
                 pavementMaterials.Clear();
+                ClearAlphaEmission();
 #endif
             }
         }
@@ -186,6 +289,7 @@ namespace IVUnity.Resolver
                 emissiveMaterials.Clear();
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
                 pavementMaterials.Clear();
+                ClearAlphaEmission();
 #endif
             }
             loggedMissing.Clear();
@@ -399,11 +503,27 @@ namespace IVUnity.Resolver
                 if (specularMap)
                     material.SetTexture("_SpecularColorMap", specular);
                 if (emission != HardwareEmission.None)
-                    material.SetTexture("_EmissiveColorMap", albedo != null ? albedo : Texture2D.whiteTexture);
+                {
+                    if (alphaEmission && albedo != null)
+                    {
+                        alphaEmitters.Add(material, albedo);
+                        BindAlphaEmission(material, albedo);
+                    }
+                    else
+                        material.SetTexture("_EmissiveColorMap", albedo != null ? albedo : Texture2D.whiteTexture);
+                }
             }
-            if (surface != HardwareSurface.Transparent && emission == HardwareEmission.None && !glass && (upwardSurface || IsPavement(albedo)))
+            string textureName = albedo != null ? albedo.name : null;
+            if (surface != HardwareSurface.Transparent && emission == HardwareEmission.None && !glass &&
+                (upwardSurface || IsPavementTexture(textureName)))
             {
                 float drySmoothness = material.GetFloat("_Smoothness");
+                if (upwardSurface && IsRoadTexture(textureName))
+                {
+                    // An authored specular mask gives intensity, not polished asphalt roughness.
+                    drySmoothness = Mathf.Min(drySmoothness, .42f);
+                }
+                if (normal == null) material.SetTexture("_NormalMap", Texture2D.normalTexture);
                 pavementMaterials.Add(material, drySmoothness);
                 ApplyPavementWetness(material, drySmoothness);
             }

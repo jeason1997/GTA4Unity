@@ -106,6 +106,15 @@ namespace IVUnity.ECS.UI
                 v => Options.rainIntensity = v, Percent).name = "settings-rain-intensity";
             Range(rainRows, "地面湿润度", 0, 100, () => Options.roadWetness,
                 v => Options.roadWetness = v, Percent, RainControlsEnabled, deferApply: true).name = "settings-road-wetness";
+            bool HdrpRainControlsEnabled() => RainControlsEnabled() && GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode);
+            var hdrpRoadRows = new VisualElement { name = "settings-hdrp-road-controls" };
+            rainRows.Add(hdrpRoadRows);
+            Range(hdrpRoadRows, "湿路面法线", 0, 100, () => Options.wetRoadNormalStrength,
+                v => Options.wetRoadNormalStrength = v, Percent, HdrpRainControlsEnabled, deferApply: true).name = "settings-wet-road-normal";
+            Range(hdrpRoadRows, "湿路面光滑度", 0, 100, () => Options.wetRoadSmoothness,
+                v => Options.wetRoadSmoothness = v, Percent, HdrpRainControlsEnabled, deferApply: true).name = "settings-wet-road-smoothness";
+            refreshRows.Add(() => hdrpRoadRows.style.display =
+                HdrpRainControlsEnabled() ? DisplayStyle.Flex : DisplayStyle.None);
             Range(rainRows, "地面积水", 0, 100, () => Options.roadPuddles,
                 v => Options.roadPuddles = v, Percent, RainControlsEnabled, deferApply: true).name = "settings-road-puddles";
             Range(rainRows, "浓雾浓度", 0, 100, () => Options.rainFogDensity,

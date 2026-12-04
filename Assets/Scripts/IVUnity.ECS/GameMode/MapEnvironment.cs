@@ -42,6 +42,8 @@ namespace IVUnity.ECS.GameMode
         private int rainFogDensity;
         private int roadWetness;
         private int roadPuddles;
+        private int roadNormalStrength;
+        private int roadSmoothness;
 
         public bool IsDefault => weather == MapWeather.Clear && time == DisplayOptions.Midday;
         public bool IsRaining => weather == MapWeather.Rain;
@@ -70,13 +72,18 @@ namespace IVUnity.ECS.GameMode
             bool raining = nextWeather == MapWeather.Rain;
             int nextWetness = raining ? options.roadWetness : 0;
             int nextPuddles = raining ? options.roadPuddles : 0;
+            int nextNormal = raining ? options.wetRoadNormalStrength : 0;
+            int nextSmoothness = raining ? options.wetRoadSmoothness : 0;
             int nextFog = raining ? options.rainFogDensity : 0;
-            if (nextWeather == weather && nextTime == time && nextFog == rainFogDensity &&
-                nextWetness == roadWetness && nextPuddles == roadPuddles) return false;
-            if (nextWetness != roadWetness || nextPuddles != roadPuddles)
-                SetRain(nextWetness * .01f, nextPuddles * .01f);
+            bool roadChanged = nextWetness != roadWetness || nextPuddles != roadPuddles ||
+                nextNormal != roadNormalStrength || nextSmoothness != roadSmoothness;
+            if (nextWeather == weather && nextTime == time && nextFog == rainFogDensity && !roadChanged) return false;
+            if (roadChanged)
+                SetRain(nextWetness * .01f, nextPuddles * .01f, nextNormal * .01f, nextSmoothness * .01f);
             roadWetness = nextWetness;
             roadPuddles = nextPuddles;
+            roadNormalStrength = nextNormal;
+            roadSmoothness = nextSmoothness;
             weather = nextWeather;
             time = nextTime;
             rainFogDensity = nextFog;
@@ -171,11 +178,11 @@ namespace IVUnity.ECS.GameMode
             sun.intensity = SunIntensityFor(mode);
         }
 
-        private static void SetRain(float wetness, float puddles)
+        private static void SetRain(float wetness, float puddles, float normalStrength, float smoothness)
         {
             Shader.SetGlobalFloat("_GTA_Wetness", wetness);
             Shader.SetGlobalFloat("_GTA_Puddles", puddles);
-            Resolver.MaterialResolver.SetWetSurfaces(wetness, puddles);
+            Resolver.MaterialResolver.SetWetSurfaces(wetness, puddles, normalStrength, smoothness);
         }
 
         private void ReleaseAmbientOverride()
@@ -187,7 +194,7 @@ namespace IVUnity.ECS.GameMode
 
         public void Dispose()
         {
-            if (IsRaining) SetRain(0f, 0f);
+            if (IsRaining) SetRain(0f, 0f, 0f, 0f);
             if (!IsDefault) Restore();
             ReleaseAmbientOverride();
             if (customSky != null) UnityEngine.Object.Destroy(customSky);

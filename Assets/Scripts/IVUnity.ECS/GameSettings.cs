@@ -27,6 +27,8 @@ namespace IVUnity.ECS
         public int rainIntensity = 60;
         public int roadWetness = 100;
         public int roadPuddles;
+        public int wetRoadNormalStrength = 30;
+        public int wetRoadSmoothness = 78;
         public int rainFogDensity = 40;
         public int timeMinutes = -1;
         public int timeOfDay; // Legacy preset saved before the clock slider.
@@ -60,6 +62,8 @@ namespace IVUnity.ECS
             rainIntensity = Mathf.Clamp(rainIntensity, 0, 100);
             roadWetness = Mathf.Clamp(roadWetness, 0, 100);
             roadPuddles = Mathf.Clamp(roadPuddles, 0, 100);
+            wetRoadNormalStrength = Mathf.Clamp(wetRoadNormalStrength, 0, 100);
+            wetRoadSmoothness = Mathf.Clamp(wetRoadSmoothness, 0, 100);
             rainFogDensity = Mathf.Clamp(rainFogDensity, 0, 100);
             if (timeMinutes < 0)
             {
