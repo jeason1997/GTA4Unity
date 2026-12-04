@@ -28,12 +28,16 @@ namespace IVUnity.Resolver
         private static bool realtimeRayTracing;
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
         private static readonly Dictionary<Material, float> pavementMaterials = new();
-        private static bool wetSurfaces;
+        private static float roadWetness;
+        private static float roadPuddles;
+        private static Texture2D puddleCoverage;
 #endif
-        public static void SetWetSurfaces(bool wet)
+        public static void SetWetSurfaces(float wetness, float puddles)
         {
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
-            wetSurfaces = wet;
+            if (roadWetness == wetness && roadPuddles == puddles) return;
+            roadWetness = wetness;
+            roadPuddles = puddles;
             foreach (var entry in pavementMaterials)
                 if (entry.Key != null) ApplyPavementWetness(entry.Key, entry.Value);
 #endif
@@ -42,8 +46,50 @@ namespace IVUnity.Resolver
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
         private static void ApplyPavementWetness(Material material, float drySmoothness)
         {
-            material.SetFloat("_Smoothness", wetSurfaces ? .82f : drySmoothness);
-            material.SetColor("_BaseColor", wetSurfaces ? new Color(.72f, .72f, .72f, 1f) : Color.white);
+            float pavement = Mathf.Lerp(drySmoothness, .78f, roadWetness);
+            material.SetFloat("_Smoothness", pavement);
+            if (roadPuddles > 0f)
+            {
+                if (puddleCoverage == null) puddleCoverage = CreatePuddleCoverage();
+                material.SetTexture("_MaskMap", puddleCoverage);
+                material.SetFloat("_SmoothnessRemapMin", pavement);
+                material.SetFloat("_SmoothnessRemapMax", Mathf.Lerp(pavement, .96f, roadPuddles));
+                material.EnableKeyword("_MASKMAP");
+            }
+            else
+            {
+                material.SetTexture("_MaskMap", null);
+                material.DisableKeyword("_MASKMAP");
+            }
+            float tint = Mathf.Lerp(1f, .72f, Mathf.Max(roadWetness, roadPuddles * .3f));
+            material.SetColor("_BaseColor", new Color(tint, tint, tint, 1f));
+        }
+
+        private static Texture2D CreatePuddleCoverage()
+        {
+            const int size = 128;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true, true)
+            {
+                name = "Pavement puddle coverage",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Trilinear
+            };
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float u = x / (float)size;
+                float v = y / (float)size;
+                float px = u * 4f + 13.2f;
+                float py = v * 4f + 27.1f;
+                float first = Mathf.Lerp(Mathf.PerlinNoise(px, py), Mathf.PerlinNoise(px - 4f, py), u);
+                float second = Mathf.Lerp(Mathf.PerlinNoise(px, py - 4f), Mathf.PerlinNoise(px - 4f, py - 4f), u);
+                float pool = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.59f, .68f, Mathf.Lerp(first, second, v)));
+                pixels[y * size + x] = new Color32(0, 255, 255, (byte)Mathf.RoundToInt(pool * 255f));
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply(true, true);
+            return texture;
         }
 
         private static bool IsPavement(Texture2D albedo)

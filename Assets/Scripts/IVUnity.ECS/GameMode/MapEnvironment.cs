@@ -39,13 +39,16 @@ namespace IVUnity.ECS.GameMode
         private bool usingOriginalAmbientProbe;
         private MapWeather weather;
         private int time = DisplayOptions.Midday;
+        private int rainFogDensity;
+        private int roadWetness;
+        private int roadPuddles;
 
         public bool IsDefault => weather == MapWeather.Clear && time == DisplayOptions.Midday;
         public bool IsRaining => weather == MapWeather.Rain;
         public float FogDistance => weather switch
         {
             MapWeather.Foggy => 115f,
-            MapWeather.Rain => 326f,
+            MapWeather.Rain when rainFogDensity > 0 => 13040f / rainFogDensity,
             _ => 0f
         };
         public Color FogColor => RenderSettings.fogColor;
@@ -64,10 +67,19 @@ namespace IVUnity.ECS.GameMode
             MapWeather nextWeather = enabled ? options.weather : MapWeather.Clear;
             int nextTime = enabled ? options.timeMinutes : DisplayOptions.Midday;
             if (mode != 0) ReleaseAmbientOverride();
-            if (nextWeather == weather && nextTime == time) return false;
+            bool raining = nextWeather == MapWeather.Rain;
+            int nextWetness = raining ? options.roadWetness : 0;
+            int nextPuddles = raining ? options.roadPuddles : 0;
+            int nextFog = raining ? options.rainFogDensity : 0;
+            if (nextWeather == weather && nextTime == time && nextFog == rainFogDensity &&
+                nextWetness == roadWetness && nextPuddles == roadPuddles) return false;
+            if (nextWetness != roadWetness || nextPuddles != roadPuddles)
+                SetRain(nextWetness * .01f, nextPuddles * .01f);
+            roadWetness = nextWetness;
+            roadPuddles = nextPuddles;
             weather = nextWeather;
-            SetRain(IsRaining);
             time = nextTime;
+            rainFogDensity = nextFog;
             if (IsDefault)
             {
                 Restore(mode);
@@ -125,7 +137,7 @@ namespace IVUnity.ECS.GameMode
                 customSky.SetFloat("_CloudCoverage", Mathf.Lerp(originalCoverage, cloudWeight < 0f ? 0f : IsRaining ? .78f : .95f, Mathf.Abs(cloudWeight)));
                 RenderSettings.skybox = customSky;
             }
-            RenderSettings.fog = originalFog || FogDistance > 0f;
+            RenderSettings.fog = FogDistance > 0f || (!IsRaining && originalFog);
             var dayFog = Color.Lerp(originalFogColor, new Color(.65f, .69f, .72f), weatherWeight);
             RenderSettings.fogColor = Color.Lerp(dayFog, new Color(.045f, .058f, .085f), moonlight);
             RenderSettings.fogDensity = FogDistance > 0f ? 1f / FogDistance : originalFogDensity;
@@ -159,10 +171,11 @@ namespace IVUnity.ECS.GameMode
             sun.intensity = SunIntensityFor(mode);
         }
 
-        private static void SetRain(bool raining)
+        private static void SetRain(float wetness, float puddles)
         {
-            Shader.SetGlobalFloat("_GTA_Wetness", raining ? 1f : 0f);
-            Resolver.MaterialResolver.SetWetSurfaces(raining);
+            Shader.SetGlobalFloat("_GTA_Wetness", wetness);
+            Shader.SetGlobalFloat("_GTA_Puddles", puddles);
+            Resolver.MaterialResolver.SetWetSurfaces(wetness, puddles);
         }
 
         private void ReleaseAmbientOverride()
@@ -174,7 +187,7 @@ namespace IVUnity.ECS.GameMode
 
         public void Dispose()
         {
-            if (IsRaining) SetRain(false);
+            if (IsRaining) SetRain(0f, 0f);
             if (!IsDefault) Restore();
             ReleaseAmbientOverride();
             if (customSky != null) UnityEngine.Object.Destroy(customSky);

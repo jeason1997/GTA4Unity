@@ -74,8 +74,6 @@ namespace IVUnity.ECS.GameMode
             if (environment.Apply(lightingMode, settings))
             {
                 mapReflection?.Invalidate();
-                if (environment.IsRaining) rain ??= new MapRain(gameCamera.transform);
-                rain?.SetActive(environment.IsRaining);
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
                 if (pcLighting != null) pcLighting.UpdateEnvironment(environment);
                 else
@@ -85,6 +83,10 @@ namespace IVUnity.ECS.GameMode
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             pcLighting?.Apply(lightingMode, settings);
 #endif
+            if (environment.IsRaining && settings.rainIntensity > 0)
+                rain ??= new MapRain(gameCamera);
+            rain?.SetIntensity(environment.IsRaining ? settings.rainIntensity : 0,
+                lightingMode == GameSettings.PathTracing);
             bakedLighting.SetMode(lightingMode == 1 ? 1 : 0);
             bool funlandOnly = lightingMode is 2 or GameSettings.HdrpBakedLighting;
             Shader.SetGlobalFloat(FunlandOnly, funlandOnly ? 1f : 0f);

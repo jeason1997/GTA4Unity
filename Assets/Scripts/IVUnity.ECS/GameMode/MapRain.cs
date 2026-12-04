@@ -8,12 +8,15 @@ namespace IVUnity.ECS.GameMode
     {
         private readonly ParticleSystem drops;
         private readonly Material material;
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+        private readonly UnityEngine.Rendering.HighDefinition.CustomPassVolume pathRain;
+#endif
 
-        public MapRain(Transform camera)
+        public MapRain(Camera camera)
         {
             var volume = new GameObject("Map rain");
             volume.SetActive(false);
-            Follow(camera, volume.transform);
+            Follow(camera.transform, volume.transform);
             drops = volume.AddComponent<ParticleSystem>();
             var main = drops.main;
             main.playOnAwake = false;
@@ -21,9 +24,9 @@ namespace IVUnity.ECS.GameMode
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.startLifetime = new ParticleSystem.MinMaxCurve(.6f, 1.1f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(17f, 24f);
-            main.startSize = new ParticleSystem.MinMaxCurve(.013f, .022f);
+            main.startSize = new ParticleSystem.MinMaxCurve(.019f, .028f);
             main.startColor = new ParticleSystem.MinMaxGradient(
-                new Color(.47f, .55f, .64f, .32f), new Color(.72f, .79f, .86f, .52f));
+                new Color(.37f, .39f, .41f, .24f), new Color(.56f, .58f, .60f, .41f));
             main.maxParticles = 3000;
 
             var emission = drops.emission;
@@ -35,14 +38,57 @@ namespace IVUnity.ECS.GameMode
             var renderer = volume.GetComponent<ParticleSystemRenderer>();
             renderer.renderMode = ParticleSystemRenderMode.Stretch;
             renderer.velocityScale = 0f;
-            renderer.lengthScale = 13f;
+            renderer.lengthScale = 10f;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             material = new Material(Shader.Find("GTA IV/MapRain"));
             renderer.sharedMaterial = material;
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            if (GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.HighDefinition.HDRenderPipelineAsset)
+            {
+                pathRain = volume.AddComponent<UnityEngine.Rendering.HighDefinition.CustomPassVolume>();
+                pathRain.isGlobal = true;
+                pathRain.injectionPoint = UnityEngine.Rendering.HighDefinition.CustomPassInjectionPoint.BeforePostProcess;
+                pathRain.customPasses.Add(new PathRainPass(camera, renderer, material));
+                pathRain.enabled = false;
+            }
+#endif
         }
 
-        public void SetActive(bool active)
+        public void SetIntensity(int percent, bool pathTracing)
+        {
+            var emission = drops.emission;
+            emission.rateOverTime = percent * 40f;
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            if (pathRain != null) pathRain.enabled = pathTracing;
+#endif
+            SetActive(percent > 0);
+        }
+
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+        private sealed class PathRainPass : UnityEngine.Rendering.HighDefinition.CustomPass
+        {
+            private readonly Camera camera;
+            private readonly Renderer renderer;
+            private readonly Material material;
+
+            public PathRainPass(Camera camera, Renderer renderer, Material material)
+            {
+                name = "Map rain after path tracing";
+                this.camera = camera;
+                this.renderer = renderer;
+                this.material = material;
+            }
+
+            protected override void Execute(UnityEngine.Rendering.HighDefinition.CustomPassContext context)
+            {
+                if (context.hdCamera.camera == camera && renderer != null)
+                    context.cmd.DrawRenderer(renderer, material, 0, 0);
+            }
+        }
+#endif
+
+        private void SetActive(bool active)
         {
             if (drops.gameObject.activeSelf == active) return;
             if (active)

@@ -98,6 +98,20 @@ namespace IVUnity.ECS.UI
             Choice(worldRows, "天气", new[] { 3, 0, 4, 1, 2, 5 }, () => (int)Options.weather,
                 v => Options.weather = (MapWeather)v, v => EnvironmentEnabled() ? weather[v] : "跟随烘焙光照",
                 EnvironmentEnabled).name = "settings-weather";
+            var rainRows = new VisualElement { name = "settings-rain-controls" };
+            worldRows.Add(rainRows);
+            bool RainControlsEnabled() => EnvironmentEnabled() && Options.weather == MapWeather.Rain;
+            string Percent(int value) => $"{value}%";
+            Range(rainRows, "降雨大小", 0, 100, () => Options.rainIntensity,
+                v => Options.rainIntensity = v, Percent).name = "settings-rain-intensity";
+            Range(rainRows, "地面湿润度", 0, 100, () => Options.roadWetness,
+                v => Options.roadWetness = v, Percent, RainControlsEnabled, deferApply: true).name = "settings-road-wetness";
+            Range(rainRows, "地面积水", 0, 100, () => Options.roadPuddles,
+                v => Options.roadPuddles = v, Percent, RainControlsEnabled, deferApply: true).name = "settings-road-puddles";
+            Range(rainRows, "浓雾浓度", 0, 100, () => Options.rainFogDensity,
+                v => Options.rainFogDensity = v, Percent, RainControlsEnabled, deferApply: true).name = "settings-rain-fog-density";
+            refreshRows.Add(() => rainRows.style.display =
+                RainControlsEnabled() ? DisplayStyle.Flex : DisplayStyle.None);
             Range(worldRows, "时间", 0, DisplayOptions.MinutesPerDay - 1, () => Options.timeMinutes,
                 v => Options.timeMinutes = v, v => EnvironmentEnabled() ? $"{v / 60:00}:{v % 60:00}" : "跟随烘焙光照",
                 EnvironmentEnabled, deferApply: true).name = "settings-time";
@@ -145,8 +159,10 @@ namespace IVUnity.ECS.UI
             row.Add(slider);
             var deferred = deferApply ? row.schedule.Execute(ApplyDeferred) : null;
             deferred?.Pause();
+            bool pending = false;
             void ApplyDeferred()
             {
+                pending = false;
                 if (!slider.enabledInHierarchy || slider.value == read()) return;
                 write(slider.value);
                 GameSettings.Save();
@@ -155,6 +171,7 @@ namespace IVUnity.ECS.UI
             {
                 if (deferred != null)
                 {
+                    pending = true;
                     reading.text = format(e.newValue);
                     deferred.ExecuteLater(180);
                     return;
@@ -174,10 +191,17 @@ namespace IVUnity.ECS.UI
             }, TrickleDown.TrickleDown);
             refreshRows.Add(() =>
             {
+                bool available = enabled == null || enabled();
+                slider.SetEnabled(available);
+                if (pending && available) return;
+                if (pending)
+                {
+                    deferred.Pause();
+                    pending = false;
+                }
                 int value = read();
                 slider.SetValueWithoutNotify(value);
                 reading.text = format(value);
-                slider.SetEnabled(enabled == null || enabled());
             });
             return row;
         }

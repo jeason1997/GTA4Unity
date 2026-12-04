@@ -24,6 +24,10 @@ namespace IVUnity.ECS
         public int lightingMode = -1;
         public bool bakedLighting;
         public MapWeather weather;
+        public int rainIntensity = 60;
+        public int roadWetness = 100;
+        public int roadPuddles;
+        public int rainFogDensity = 40;
         public int timeMinutes = -1;
         public int timeOfDay; // Legacy preset saved before the clock slider.
         public EdgeSmoothing antiAliasing = EdgeSmoothing.SMAAWithMSAA4;
@@ -53,6 +57,10 @@ namespace IVUnity.ECS
             if (!GameSettings.HardwareLightingPlatform && lightingMode is GameSettings.RealtimeRayTracing or GameSettings.PathTracing)
                 lightingMode = 0;
             if (!Enum.IsDefined(typeof(MapWeather), weather)) weather = MapWeather.Clear;
+            rainIntensity = Mathf.Clamp(rainIntensity, 0, 100);
+            roadWetness = Mathf.Clamp(roadWetness, 0, 100);
+            roadPuddles = Mathf.Clamp(roadPuddles, 0, 100);
+            rainFogDensity = Mathf.Clamp(rainFogDensity, 0, 100);
             if (timeMinutes < 0)
             {
                 timeMinutes = timeOfDay switch { 1 => 420, 3 => 1110, 4 => 0, _ => Midday };
