@@ -44,11 +44,12 @@ namespace IVUnity.Editor
 
             if (report.summary.platform is BuildTarget.StandaloneWindows or BuildTarget.StandaloneWindows64)
             {
-                var layeredLit = Shader.Find("HDRP/LayeredLit");
-                if (layeredLit != null)
+                foreach (var name in new[] { "HDRP/LayeredLit", "HDRP/Unlit" })
                 {
+                    var shader = Shader.Find(name);
+                    if (shader == null) continue;
                     prop.arraySize = index + 1;
-                    prop.GetArrayElementAtIndex(index++).objectReferenceValue = layeredLit;
+                    prop.GetArrayElementAtIndex(index++).objectReferenceValue = shader;
                 }
             }
 

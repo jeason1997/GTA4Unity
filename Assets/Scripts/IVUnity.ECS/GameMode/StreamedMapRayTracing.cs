@@ -71,6 +71,9 @@ namespace IVUnity.ECS.GameMode
         private readonly List<Entity> removedInstances = new();
         private readonly Plane[] effectFrustum = new Plane[6];
         private bool realtime;
+        private HdrpWaterSurface pathWater;
+        private int pathWaterHandle;
+        private readonly List<int> pathWaterDepthHandles = new();
         private float effectReach;
         private Matrix4x4 lastCullingMatrix;
         private float lastReach;
@@ -299,7 +302,8 @@ namespace IVUnity.ECS.GameMode
                 }
                 if (now < pathSettleUntil) pipeline.ResetPathTracing(attachedCamera);
             }
-            if (hasBuilt && entityOrder == lastEntityOrder &&
+            bool waterChanged = SyncPathWater();
+            if (!waterChanged && hasBuilt && entityOrder == lastEntityOrder &&
                 lastLimited == limitToEffectReach && lastReach == effectReach && lastCullingMatrix.Equals(cullingMatrix))
             {
                 bool dirty = false;
@@ -323,7 +327,7 @@ namespace IVUnity.ECS.GameMode
             lastLimited = limitToEffectReach;
             lastReach = effectReach;
             lastCullingMatrix = cullingMatrix;
-            bool geometryChanged = !hasBuilt;
+            bool geometryChanged = !hasBuilt || waterChanged;
             currentCandidates.Clear();
             int capacity = 0;
             foreach (var chunk in chunks) capacity += chunk.Count;
@@ -434,11 +438,55 @@ namespace IVUnity.ECS.GameMode
             return removed || handle != 0;
         }
 
+        private bool SyncPathWater()
+        {
+            var surface = HdrpWaterSurface.Active;
+            if (realtime || surface == null || !surface.isActiveAndEnabled)
+                surface = null;
+            if (ReferenceEquals(pathWater, surface)) return false;
+
+            bool changed = pathWaterHandle != 0;
+            if (changed)
+            {
+                accelerationStructure.RemoveInstance(pathWaterHandle);
+                pathWaterHandle = 0;
+            }
+
+            foreach (var handle in pathWaterDepthHandles)
+                if (handle != 0) accelerationStructure.RemoveInstance(handle);
+            pathWaterDepthHandles.Clear();
+            pathWater = surface;
+            if (surface == null || surface.Mesh == null || surface.Material == null) return changed;
+            var config = new RayTracingMeshInstanceConfig
+            {
+                mesh = surface.Mesh,
+                material = surface.Material,
+                subMeshIndex = 0,
+                subMeshFlags = RayTracingSubMeshFlags.Enabled | RayTracingSubMeshFlags.UniqueAnyHitCalls,
+                enableTriangleCulling = true,
+                mask = PathTracingEffect
+            };
+            pathWaterHandle = accelerationStructure.AddInstance(config, surface.transform.localToWorldMatrix);
+            if (surface.DepthLayers != null)
+            {
+                foreach (var layer in surface.DepthLayers)
+                {
+                    config.material = layer.Material;
+                    Matrix4x4 transform = Matrix4x4.Translate(Vector3.down * layer.Depth) * surface.transform.localToWorldMatrix;
+                    pathWaterDepthHandles.Add(accelerationStructure.AddInstance(config, transform));
+                }
+            }
+            return changed || pathWaterHandle != 0 || pathWaterDepthHandles.Count > 0;
+        }
+
         private void ClearMapInstances()
         {
             hasBuilt = false;
             pathSettleUntil = 0f;
             accelerationStructure.ClearInstances();
+            pathWater = null;
+            pathWaterHandle = 0;
+            pathWaterDepthHandles.Clear();
             instances.Clear();
             batches.Clear();
             changedBatches.Clear();
