@@ -26,6 +26,37 @@ namespace IVUnity.Resolver
         private static readonly Dictionary<Material, (Color Emission, bool AlphaEmission)> emissiveMaterials = new();
         private static bool nightEmissionEnabled;
         private static bool realtimeRayTracing;
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+        private static readonly Dictionary<Material, float> pavementMaterials = new();
+        private static bool wetSurfaces;
+#endif
+        public static void SetWetSurfaces(bool wet)
+        {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            wetSurfaces = wet;
+            foreach (var entry in pavementMaterials)
+                if (entry.Key != null) ApplyPavementWetness(entry.Key, entry.Value);
+#endif
+        }
+
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+        private static void ApplyPavementWetness(Material material, float drySmoothness)
+        {
+            material.SetFloat("_Smoothness", wetSurfaces ? .82f : drySmoothness);
+            material.SetColor("_BaseColor", wetSurfaces ? new Color(.72f, .72f, .72f, 1f) : Color.white);
+        }
+
+        private static bool IsPavement(Texture2D albedo)
+        {
+            if (albedo == null) return false;
+            string name = albedo.name;
+            return name.Contains("road", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("asphalt", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("tarmac", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("sidewalk", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("pavement", StringComparison.OrdinalIgnoreCase);
+        }
+#endif
 
         public static void SetNightEmission(bool enabled, bool realtime)
         {
@@ -65,7 +96,7 @@ namespace IVUnity.Resolver
         private static Material hardwareTemplate;
         private enum HardwareSurface { Opaque, AlphaTest, DoubleSidedAlphaTest, Transparent }
         private enum HardwareEmission { None, SelfLit, Strong, Lit }
-        private static readonly Dictionary<(HardwareSurface Surface, int SortPriority, bool NormalMap, HardwareEmission Emission), Material>
+        private static readonly Dictionary<(HardwareSurface Surface, int SortPriority, bool NormalMap, HardwareEmission Emission, bool Glass, bool SpecularMap), Material>
             hardwareVariants = new();
 
         private static HardwareEmission GetHardwareEmission(string shaderName) => shaderName switch
@@ -92,6 +123,9 @@ namespace IVUnity.Resolver
                 cache.Clear();
                 nightMaterials.Clear();
                 emissiveMaterials.Clear();
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+                pavementMaterials.Clear();
+#endif
             }
         }
 
@@ -104,13 +138,16 @@ namespace IVUnity.Resolver
                 cache.Clear();
                 nightMaterials.Clear();
                 emissiveMaterials.Clear();
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+                pavementMaterials.Clear();
+#endif
             }
             loggedMissing.Clear();
         }
 
         public static Material Build(string shaderName, Texture2D mainTex, Texture2D normalTex, Texture2D specularTex,
             bool nightFixture = false, bool authoredVisibility = false, bool streetLamp = false,
-            bool alphaEmission = false, float emissiveMultiplier = 0f)
+            bool alphaEmission = false, float emissiveMultiplier = 0f, bool upwardSurface = false)
         {
             nightFixture = !authoredVisibility && (nightFixture ||
                 shaderName == "gta_emissivenight" || shaderName == "GTA IV/gta_emissivenight");
@@ -119,14 +156,14 @@ namespace IVUnity.Resolver
             float authoredEmission = alphaEmission && emissiveMultiplier > 0f && emissiveMultiplier <= 128f
                 ? emissiveMultiplier / 16f : 1f;
             var key = new MaterialKey(alphaEmission ? materialName + ":alpha-emission" : materialName,
-                mainTex, normalTex, specularTex, strength: authoredEmission);
+                mainTex, normalTex, specularTex, strength: authoredEmission, upwardSurface: upwardSurface);
 
             lock (cacheLock)
             {
                 if (cache.TryGetValue(key, out var existing) && existing != null) return existing;
 
                 var shader = ResolveShader(shaderName);
-                var mat = BuildHardwareMaterial(shader, mainTex, normalTex, alphaEmission);
+                var mat = BuildHardwareMaterial(shader, mainTex, normalTex, specularTex, alphaEmission, upwardSurface);
                 if (mat != null && authoredEmission != 1f)
                     mat.SetColor("_EmissiveColor", mat.GetColor("_EmissiveColor") * authoredEmission);
                 if (mat == null)
@@ -184,7 +221,7 @@ namespace IVUnity.Resolver
                 if (cache.TryGetValue(key, out var existing) && existing != null) return existing;
 
                 var shader = ResolveShader(shaderName);
-                var mat = BuildHardwareMaterial(shader, layers != null && layers.Length > 0 ? layers[0] : null, null);
+                var mat = BuildHardwareTerrain(shaderName, layers);
                 if (mat != null)
                 {
                     cache[key] = mat;
@@ -204,6 +241,29 @@ namespace IVUnity.Resolver
             }
         }
 
+        private static Material BuildHardwareTerrain(string shaderName, Texture2D[] layers)
+        {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            if (!UsesHardwareMaterials || layers is not { Length: >= 2 }) return null;
+            var shader = Shader.Find("HDRP/LayeredLit");
+            if (shader == null) throw new InvalidOperationException("The HDRP layered terrain shader is missing.");
+            var material = new Material(shader) { name = shaderName, enableInstancing = true };
+            int count = Mathf.Min(layers.Length, 4);
+            material.SetFloat("_LayerCount", count);
+            material.SetFloat("_VertexColorMode", 1f);
+            material.SetTexture("_LayerMaskMap", Texture2D.whiteTexture);
+            for (int i = 0; i < count; i++)
+            {
+                material.SetTexture("_BaseColorMap" + i, layers[i] ?? Texture2D.whiteTexture);
+                material.SetFloat("_Smoothness" + i, 0f);
+            }
+            UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(material);
+            return material;
+#else
+            return null;
+#endif
+        }
+
         public static int CachedMaterialCount { get { lock (cacheLock) return cache.Count; } }
 
         public static bool UsesHardwareMaterials =>
@@ -214,7 +274,7 @@ namespace IVUnity.Resolver
             false;
 #endif
 
-        private static Material BuildHardwareMaterial(Shader source, Texture2D albedo, Texture2D normal, bool alphaEmission = false)
+        private static Material BuildHardwareMaterial(Shader source, Texture2D albedo, Texture2D normal, Texture2D specular, bool alphaEmission, bool upwardSurface)
         {
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             if (!UsesHardwareMaterials) return null;
@@ -235,7 +295,10 @@ namespace IVUnity.Resolver
                 ? queue - (int)UnityEngine.Rendering.RenderQueue.Transparent
                 : 0;
             var emission = GetHardwareEmission(source.name);
-            var key = (surface, sortPriority, normal != null, emission);
+            bool glass = source.name == "GTA IV/gta_glass" ||
+                source.name.StartsWith("GTA IV/gta_glass_", StringComparison.Ordinal);
+            bool specularMap = specular != null && !glass && emission == HardwareEmission.None;
+            var key = (surface, sortPriority, normal != null, emission, glass, specularMap);
             if (!hardwareVariants.TryGetValue(key, out var variant) || variant == null)
             {
                 variant = new Material(hardwareTemplate) { enableInstancing = true };
@@ -252,6 +315,20 @@ namespace IVUnity.Resolver
                 // HDRP's Lit validation selects the normal-map variant by texture
                 // presence. The placeholder keeps the cache independent of streamed textures.
                 variant.SetTexture("_NormalMap", normal != null ? Texture2D.normalTexture : null);
+                if (glass)
+                {
+                    variant.SetFloat("_Smoothness", .96f);
+                    variant.SetFloat("_EnableBlendModePreserveSpecularLighting", 1f);
+                    variant.SetFloat("_ReceivesSSRTransparent", 1f);
+                    variant.SetFloat("_TransparentDepthPrepassEnable", 1f);
+                }
+                if (specularMap)
+                {
+                    variant.SetFloat("_MaterialID", 4f); // HDRP Lit specular color workflow.
+                    variant.SetColor("_SpecularColor", new Color(.28f, .28f, .28f, 1f));
+                    variant.SetTexture("_SpecularColorMap", Texture2D.whiteTexture);
+                    variant.SetFloat("_Smoothness", .55f);
+                }
                 if (emission != HardwareEmission.None)
                 {
                     variant.SetTexture("_EmissiveColorMap", Texture2D.whiteTexture);
@@ -266,15 +343,23 @@ namespace IVUnity.Resolver
             Material material;
             using (CloneHardwareMaterial.Auto())
             {
-                material = new Material(variant.shader);
+                material = new Material(variant.shader) { name = source.name };
                 material.CopyPropertiesFromMaterial(variant);
             }
             using (BindHardwareTextures.Auto())
             {
                 material.SetTexture("_BaseColorMap", albedo);
                 material.SetTexture("_NormalMap", normal);
+                if (specularMap)
+                    material.SetTexture("_SpecularColorMap", specular);
                 if (emission != HardwareEmission.None)
                     material.SetTexture("_EmissiveColorMap", albedo != null ? albedo : Texture2D.whiteTexture);
+            }
+            if (surface != HardwareSurface.Transparent && emission == HardwareEmission.None && !glass && (upwardSurface || IsPavement(albedo)))
+            {
+                float drySmoothness = material.GetFloat("_Smoothness");
+                pavementMaterials.Add(material, drySmoothness);
+                ApplyPavementWetness(material, drySmoothness);
             }
             return material;
 #else
@@ -321,16 +406,17 @@ namespace IVUnity.Resolver
             public readonly Texture2D Slot2;
             public readonly Texture2D Slot3;
             private readonly float strength;
+            private readonly bool upwardSurface;
 
-            public MaterialKey(string shader, Texture2D s0, Texture2D s1, Texture2D s2, Texture2D s3 = null, float strength = 0f)
-            { Shader = shader ?? string.Empty; Slot0 = s0; Slot1 = s1; Slot2 = s2; Slot3 = s3; this.strength = strength; }
+            public MaterialKey(string shader, Texture2D s0, Texture2D s1, Texture2D s2, Texture2D s3 = null, float strength = 0f, bool upwardSurface = false)
+            { Shader = shader ?? string.Empty; Slot0 = s0; Slot1 = s1; Slot2 = s2; Slot3 = s3; this.strength = strength; this.upwardSurface = upwardSurface; }
 
             public bool Equals(MaterialKey other) =>
                 string.Equals(Shader, other.Shader, StringComparison.Ordinal) &&
                 ReferenceEquals(Slot0, other.Slot0) &&
                 ReferenceEquals(Slot1, other.Slot1) &&
                 ReferenceEquals(Slot2, other.Slot2) &&
-                ReferenceEquals(Slot3, other.Slot3) && strength == other.strength;
+                ReferenceEquals(Slot3, other.Slot3) && strength == other.strength && upwardSurface == other.upwardSurface;
 
             public override bool Equals(object obj) => obj is MaterialKey k && Equals(k);
 
@@ -343,7 +429,8 @@ namespace IVUnity.Resolver
                     h = (h * 397) ^ (Slot1 != null ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Slot1) : 0);
                     h = (h * 397) ^ (Slot2 != null ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Slot2) : 0);
                     h = (h * 397) ^ (Slot3 != null ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Slot3) : 0);
-                    return (h * 397) ^ strength.GetHashCode();
+                    h = (h * 397) ^ strength.GetHashCode();
+                    return (h * 397) ^ upwardSurface.GetHashCode();
                 }
             }
 

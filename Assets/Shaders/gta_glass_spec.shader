@@ -17,7 +17,7 @@ Shader "GTA IV/gta_glass_spec"
             Tags { "LightMode" = "UniversalForward" }
             Cull Back
             ZWrite Off
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend One OneMinusSrcAlpha
 
             HLSLPROGRAM
             #pragma target 4.5
@@ -58,7 +58,7 @@ Shader "GTA IV/gta_glass_spec"
                 GTA_StippleClip(i.positionCS.xy, _StippleAlpha);
 
                 half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv);
-                UNITY_BRANCH if (_GTA_FunlandOnly > 0.5) return half4(GTA_ApplyFog(tex.rgb, i.fogFactor), tex.a);
+                UNITY_BRANCH if (_GTA_FunlandOnly > 0.5) return half4(GTA_ApplyFog(tex.rgb, i.fogFactor) * tex.a, tex.a);
                 half specMask = SAMPLE_TEXTURE2D(_SpecTex, sampler_SpecTex, i.uv).r;
 
                 float3 N = normalize(i.normalWS);
@@ -79,9 +79,11 @@ Shader "GTA IV/gta_glass_spec"
                 half3 lit = tex.rgb * (ambient + direct);
 
                 float3 reflDir = reflect(-V, N);
-                half3 envColor = GlossyEnvironmentReflection(reflDir, 0.0, 1.0);
+                half3 envColor = GTA_MapEnvironmentReflection(reflDir, i.positionWS, 0.0);
                 envColor *= lerp(0.6, 1.0, shadow);
-                half3 color = lerp(lit, envColor, fresnel * 0.6);
+                half alpha = tex.a * (1.0h - fresnel) + fresnel;
+                half3 color = GTA_ApplyFog(lit, i.fogFactor) * tex.a * (1.0h - fresnel)
+                    + GTA_ApplyFog(envColor, i.fogFactor) * fresnel;
 
                 // Specular from map + sun
                 float3 H = normalize(mainLight.direction + V);
@@ -97,12 +99,10 @@ Shader "GTA IV/gta_glass_spec"
                         float addAtten = addLight.distanceAttenuation * addLight.shadowAttenuation;
                         float3 addH = normalize(addLight.direction + V);
                         color += pow(saturate(dot(N, addH)), 256.0) * 1.5 * addLight.color * addAtten;
-                        color += tex.rgb * saturate(dot(N, addLight.direction) * 0.4 + 0.6) * addLight.color * addAtten * 0.3;
+                        color += tex.rgb * (tex.a * (1.0h - fresnel)) * saturate(dot(N, addLight.direction) * 0.4 + 0.6) * addLight.color * addAtten * 0.3;
                     }
                 #endif
 
-                color = GTA_ApplyFog(color, i.fogFactor);
-                float alpha = lerp(tex.a, 1.0, fresnel * 0.7);
                 return half4(color, alpha);
             }
             ENDHLSL

@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace IVUnity.ECS.GameMode
 {
@@ -16,21 +17,37 @@ namespace IVUnity.ECS.GameMode
             (1170, -6f, -82f, 0f, new Color(1f, .59f, .39f)),
             (DisplayOptions.MinutesPerDay, -32f, 0f, 0f, Color.white)
         };
+        // Cloud opacity from the GTA IV RAIN timecycle, converted from 0–255.
+        private static readonly (int Minute, int CloudOpacity)[] RainCloudKeys =
+        {
+            (0, 77), (300, 77), (360, 77), (420, 77), (540, 217), (720, 217),
+            (1080, 217), (1140, 77), (1200, 77), (1260, 217), (1320, 217), (1440, 77)
+        };
+
         private readonly Light sun = RenderSettings.sun;
         private readonly Material originalSky = RenderSettings.skybox;
         private readonly bool originalFog = RenderSettings.fog;
         private readonly Color originalFogColor = RenderSettings.fogColor;
         private readonly float originalFogDensity = RenderSettings.fogDensity;
         private readonly FogMode originalFogMode = RenderSettings.fogMode;
+        private readonly AmbientMode originalAmbientMode = RenderSettings.ambientMode;
+        private readonly SphericalHarmonicsL2 originalAmbientProbe = RenderSettings.ambientProbe;
         private readonly Quaternion originalRotation;
         private readonly Color originalSunColor;
         private readonly float originalSunIntensity;
         private Material customSky;
+        private bool usingOriginalAmbientProbe;
         private MapWeather weather;
         private int time = DisplayOptions.Midday;
 
         public bool IsDefault => weather == MapWeather.Clear && time == DisplayOptions.Midday;
-        public float FogDistance => weather == MapWeather.Foggy ? 115f : 0f;
+        public bool IsRaining => weather == MapWeather.Rain;
+        public float FogDistance => weather switch
+        {
+            MapWeather.Foggy => 115f,
+            MapWeather.Rain => 326f,
+            _ => 0f
+        };
         public Color FogColor => RenderSettings.fogColor;
 
         public MapEnvironment()
@@ -46,15 +63,26 @@ namespace IVUnity.ECS.GameMode
             bool enabled = GameSettings.SupportsEnvironmentSettings(mode);
             MapWeather nextWeather = enabled ? options.weather : MapWeather.Clear;
             int nextTime = enabled ? options.timeMinutes : DisplayOptions.Midday;
+            if (mode != 0) ReleaseAmbientOverride();
             if (nextWeather == weather && nextTime == time) return false;
             weather = nextWeather;
+            SetRain(IsRaining);
             time = nextTime;
             if (IsDefault)
             {
                 Restore(mode);
+                if (mode == 0 && originalAmbientMode == AmbientMode.Skybox)
+                {
+                    // The scene's authored clear-day probe differs from a runtime
+                    // sky capture. Restore the original lighting along with the sky.
+                    RenderSettings.ambientMode = AmbientMode.Custom;
+                    RenderSettings.ambientProbe = originalAmbientProbe;
+                    usingOriginalAmbientProbe = true;
+                }
                 return true;
             }
 
+            ReleaseAmbientOverride();
             int upper = 1;
             while (time > SunKeys[upper].Minute) upper++;
             var start = SunKeys[upper - 1];
@@ -66,11 +94,13 @@ namespace IVUnity.ECS.GameMode
             float intensity = Mathf.Lerp(start.Intensity, end.Intensity, progress) + moonlight * .045f;
             Color lightColor = altitude < -6f ? new Color(.63f, .76f, 1f) :
                 Color.Lerp(start.Tint, end.Tint, progress) * originalSunColor;
+            float rainCloud = IsRaining ? RainCloudCoverage(time) : 0f;
             var (weatherWeight, cloudWeight, sunFactor) = weather switch
             {
                 MapWeather.ExtraSunny => (0f, -.85f, 1.1f),
                 MapWeather.PartlyCloudy => (.14f, .35f, .83f),
                 MapWeather.Cloudy => (.8f, .8f, .48f),
+                MapWeather.Rain => (Mathf.Lerp(.55f, .98f, rainCloud), rainCloud, Mathf.Lerp(.75f, .25f, rainCloud)),
                 MapWeather.Foggy => (.95f, .95f, .38f),
                 _ => (0f, 0f, 1f)
             };
@@ -88,8 +118,11 @@ namespace IVUnity.ECS.GameMode
                 customSky ??= new Material(originalSky);
                 customSky.SetVector("_BakedSunDirection", new Vector4(skySunDirection.x, skySunDirection.y, skySunDirection.z, 1f));
                 customSky.SetFloat("_WeatherOvercast", weatherWeight);
+                customSky.SetVector("_WeatherOvercastTint", IsRaining
+                    ? new Vector4(.68f, .68f, .68f, 0f) : new Vector4(.88f, .94f, 1f, 0f));
+                customSky.SetFloat("_RainSky", IsRaining ? 1f : 0f);
                 float originalCoverage = originalSky.GetFloat("_CloudCoverage");
-                customSky.SetFloat("_CloudCoverage", Mathf.Lerp(originalCoverage, cloudWeight < 0f ? 0f : .95f, Mathf.Abs(cloudWeight)));
+                customSky.SetFloat("_CloudCoverage", Mathf.Lerp(originalCoverage, cloudWeight < 0f ? 0f : IsRaining ? .78f : .95f, Mathf.Abs(cloudWeight)));
                 RenderSettings.skybox = customSky;
             }
             RenderSettings.fog = originalFog || FogDistance > 0f;
@@ -98,6 +131,16 @@ namespace IVUnity.ECS.GameMode
             RenderSettings.fogDensity = FogDistance > 0f ? 1f / FogDistance : originalFogDensity;
             RenderSettings.fogMode = FogDistance > 0f ? FogMode.Exponential : originalFogMode;
             return true;
+        }
+
+        private static float RainCloudCoverage(int minute)
+        {
+            int upper = 1;
+            while (minute > RainCloudKeys[upper].Minute) upper++;
+            var start = RainCloudKeys[upper - 1];
+            var end = RainCloudKeys[upper];
+            float blend = Mathf.InverseLerp(start.Minute, end.Minute, minute);
+            return Mathf.InverseLerp(77f, 217f, Mathf.Lerp(start.CloudOpacity, end.CloudOpacity, blend));
         }
 
         private float SunIntensityFor(int mode) =>
@@ -116,9 +159,24 @@ namespace IVUnity.ECS.GameMode
             sun.intensity = SunIntensityFor(mode);
         }
 
+        private static void SetRain(bool raining)
+        {
+            Shader.SetGlobalFloat("_GTA_Wetness", raining ? 1f : 0f);
+            Resolver.MaterialResolver.SetWetSurfaces(raining);
+        }
+
+        private void ReleaseAmbientOverride()
+        {
+            if (!usingOriginalAmbientProbe) return;
+            RenderSettings.ambientMode = originalAmbientMode;
+            usingOriginalAmbientProbe = false;
+        }
+
         public void Dispose()
         {
+            if (IsRaining) SetRain(false);
             if (!IsDefault) Restore();
+            ReleaseAmbientOverride();
             if (customSky != null) UnityEngine.Object.Destroy(customSky);
         }
     }

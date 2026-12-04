@@ -13,19 +13,20 @@ namespace RageLib.Models
 {
     public static class ModelGenerator
     {
-        private static RageUnityTexture GetTexture(string textureName, TextureFile attachedTexture, TextureFile[] externalTextures)
+        private static RageUnityTexture GetTexture(string textureName, TextureFile attachedTexture, TextureFile[] externalTextures,
+            ModelTextureUsage usage = ModelTextureUsage.Color)
         {
             if (string.IsNullOrEmpty(textureName)) return null;
 
             var texture = attachedTexture?.FindTextureByName(textureName);
-            if (texture != null) return texture.DecodeForModel();
+            if (texture != null) return texture.DecodeForModel(usage);
 
             if (externalTextures != null)
             {
                 foreach (var dictionary in externalTextures)
                 {
                     texture = dictionary?.FindTextureByName(textureName);
-                    if (texture != null) return texture.DecodeForModel();
+                    if (texture != null) return texture.DecodeForModel(usage);
                 }
             }
             return null;
@@ -304,7 +305,7 @@ namespace RageLib.Models
                     var normalTexture = drawableMat.Parameters[(int)ParamNameHash.NormalTexture] as MaterialParamTexture;
                     if (normalTexture != null)
                     {
-                        normalTex = GetTexture(normalTexture.TextureName, drawable.AttachedTexture, textures);
+                        normalTex = GetTexture(normalTexture.TextureName, drawable.AttachedTexture, textures, ModelTextureUsage.Normal);
                         normalTexName = normalTexture.TextureName;
                     }
                 }
@@ -314,7 +315,7 @@ namespace RageLib.Models
                     var specularTexture = drawableMat.Parameters[(int)ParamNameHash.SpecularTexture] as MaterialParamTexture;
                     if (specularTexture != null)
                     {
-                        specularTex = GetTexture(specularTexture.TextureName, drawable.AttachedTexture, textures);
+                        specularTex = GetTexture(specularTexture.TextureName, drawable.AttachedTexture, textures, ModelTextureUsage.Mask);
                         specularTexName = specularTexture.TextureName;
                     }
                 }

@@ -138,14 +138,6 @@ Shader "GTA IV/water"
                 UNITY_TRANSFER_INSTANCE_ID(v, o);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
 
-                float3 worldPos = TransformObjectToWorld(v.positionOS.xyz);
-                float t = _Time.y * _WaveSpeed;
-
-                float wave1 = sin(worldPos.x * 0.08 + t * 3.2) * 0.3;
-                float wave2 = sin(worldPos.z * 0.12 + t * 4.4) * 0.2;
-                float wave3 = sin((worldPos.x + worldPos.z) * 0.05 + t * 2.4) * 0.15;
-                v.positionOS.y += (wave1 + wave2 + wave3) * v.color.r;
-
                 VertexPositionInputs vpi = GetVertexPositionInputs(v.positionOS.xyz);
                 o.positionCS = vpi.positionCS;
                 o.positionWS = vpi.positionWS;
@@ -174,7 +166,9 @@ Shader "GTA IV/water"
                 float3 n4 = noised(wp * _WaveScale2 * 1.5 + float2(-0.4, 0.3) * t * 0.8 + 8.1);
 
                 float2 deriv = n1.yz * 0.35 + n2.yz * 0.35 + n3.yz * 0.18 + n4.yz * 0.12;
-                float3 normalWS = normalize(float3(-deriv.x * _NormalScale, 1.0, -deriv.y * _NormalScale));
+                float footprint = max(length(ddx(wp)), length(ddy(wp)));
+                float normalStrength = _NormalScale * (1.0 - smoothstep(0.35, 2.0, footprint));
+                float3 normalWS = normalize(float3(-deriv.x * normalStrength, 1.0, -deriv.y * normalStrength));
 
                 // Depth fade
                 float2 screenUV = i.screenPos.xy / i.screenPos.w;
@@ -214,9 +208,7 @@ Shader "GTA IV/water"
 
                 baseColor *= (ambient + direct) * _ColorBoost;
 
-                // Sky reflection via fresnel — shadow darkens reflection slightly
-                half3 sky = lerp(_HorizonColor.rgb * 0.9, lerp(_GTA_RayGiSunColor, mainLight.color, GTA_RealtimeSunWeight(baked)) * 0.3 + half3(0.4, 0.5, 0.6), 0.4);
-                sky *= lerp(0.6, 1.0, shadow);
+                half3 sky = GTA_MapEnvironmentReflection(reflect(-V, normalWS), i.positionWS, 0.08);
                 half3 color = lerp(baseColor, sky, fresnel * _ReflectStrength);
 
                 // Sun specular
@@ -242,7 +234,7 @@ Shader "GTA IV/water"
 
                 color = GTA_ApplyFog(color, i.fogFactor);
 
-                float alpha = max(depthFade, 0.75);
+                float alpha = lerp(0.3, 1.0, depthFade);
                 alpha = lerp(alpha, 1.0, fresnel * 0.4);
 
                 return half4(color, alpha);

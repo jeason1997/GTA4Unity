@@ -17,7 +17,7 @@ Shader "GTA IV/gta_glass_emissivenight"
             Tags { "LightMode" = "UniversalForward" }
             Cull Back
             ZWrite Off
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend One OneMinusSrcAlpha
 
             HLSLPROGRAM
             #pragma target 4.5
@@ -51,20 +51,21 @@ Shader "GTA IV/gta_glass_emissivenight"
                 UNITY_SETUP_INSTANCE_ID(i);
                 GTA_StippleClip(i.positionCS.xy, _StippleAlpha);
                 half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv);
-                UNITY_BRANCH if (_GTA_FunlandOnly > 0.5) return half4(GTA_ApplyFog(tex.rgb, i.fogFactor), tex.a);
+                UNITY_BRANCH if (_GTA_FunlandOnly > 0.5) return half4(GTA_ApplyFog(tex.rgb, i.fogFactor) * tex.a, tex.a);
 
                 float3 N = normalize(i.normalWS);
                 float3 V = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 float NdotV = saturate(dot(N, V));
-                float fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
+                half reflectance = 0.06 + 0.94 * pow(1.0 - NdotV, 4.0);
+                reflectance *= _GtaEmissionAlpha > 0.5 ? tex.a : 1.0;
+                half alpha = tex.a * (1.0h - reflectance) + reflectance;
 
                 // Emissive base — self-lit, no shadow dependency
                 half3 color = tex.rgb * ((1.0 + _GTA_NightEmissionBoost) * _GtaEmissionStrength);
 
                 // Fresnel reflection on top of emissive
                 float3 reflDir = reflect(-V, N);
-                half3 envColor = GlossyEnvironmentReflection(reflDir, 0.0, 1.0);
-                color = lerp(color, color + envColor, fresnel * 0.3);
+                half3 envColor = GTA_MapEnvironmentReflection(reflDir, i.positionWS, 0.0);
 
                 // Subtle gloss specular from sun
                 Light mainLight = GetMainLight();
@@ -72,8 +73,8 @@ Shader "GTA IV/gta_glass_emissivenight"
                 half4 baked = GTA_BakedLight(i.positionWS,N,mainLight.direction);
                 color += pow(saturate(dot(N, H)), 512.0) * 0.8 * mainLight.color * baked.z * GTA_RealtimeSunWeight(baked);
 
-                color = GTA_ApplyFog(color, i.fogFactor);
-                float alpha = _GtaEmissionAlpha > 0.5 ? tex.a : lerp(tex.a, 1.0, fresnel * 0.5);
+                color = GTA_ApplyFog(color, i.fogFactor) * tex.a * (1.0h - reflectance)
+                    + GTA_ApplyFog(envColor, i.fogFactor) * reflectance;
                 return half4(color, alpha);
             }
             ENDHLSL

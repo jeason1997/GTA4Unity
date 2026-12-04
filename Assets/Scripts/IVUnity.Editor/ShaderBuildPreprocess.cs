@@ -42,6 +42,16 @@ namespace IVUnity.Editor
                 index++;
             }
 
+            if (report.summary.platform is BuildTarget.StandaloneWindows or BuildTarget.StandaloneWindows64)
+            {
+                var layeredLit = Shader.Find("HDRP/LayeredLit");
+                if (layeredLit != null)
+                {
+                    prop.arraySize = index + 1;
+                    prop.GetArrayElementAtIndex(index++).objectReferenceValue = layeredLit;
+                }
+            }
+
             var guids = AssetDatabase.FindAssets("t:Shader", new[] { ShaderFolder });
             foreach (var guid in guids)
             {

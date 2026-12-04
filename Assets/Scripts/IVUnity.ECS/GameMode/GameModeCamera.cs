@@ -25,6 +25,9 @@ namespace IVUnity.ECS.GameMode
         private int previousFrameRate;
         private AnisotropicFiltering previousFiltering;
         private MapEnvironment environment;
+        private MapRain rain;
+        private MapReflection mapReflection;
+        private bool environmentRefreshPending;
         private StreamedMapLights mapLights;
         private CameraTarget pathSignalCamera;
         private bool hasPathSignalCamera;
@@ -42,6 +45,7 @@ namespace IVUnity.ECS.GameMode
             previousFiltering = QualitySettings.anisotropicFiltering;
             appliedWidth = 0;
             environment = new MapEnvironment();
+            environmentRefreshPending = false;
             mapLights = new StreamedMapLights();
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             if (GameSettings.IsHardwareLighting(GameSettings.StartupLightingMode))
@@ -69,11 +73,14 @@ namespace IVUnity.ECS.GameMode
             Shader.SetGlobalFloat(NightEmissionBoost, night ? .65f : 0f);
             if (environment.Apply(lightingMode, settings))
             {
+                mapReflection?.Invalidate();
+                if (environment.IsRaining) rain ??= new MapRain(gameCamera.transform);
+                rain?.SetActive(environment.IsRaining);
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
                 if (pcLighting != null) pcLighting.UpdateEnvironment(environment);
                 else
 #endif
-                    DynamicGI.UpdateEnvironment();
+                    environmentRefreshPending = true;
             }
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             pcLighting?.Apply(lightingMode, settings);
@@ -119,6 +126,10 @@ namespace IVUnity.ECS.GameMode
             pcLighting?.Dispose();
             pcLighting = null;
 #endif
+            rain?.Dispose();
+            rain = null;
+            mapReflection?.Dispose();
+            mapReflection = null;
             environment?.Dispose();
             environment = null;
             bakedLighting.Dispose();
@@ -172,6 +183,23 @@ namespace IVUnity.ECS.GameMode
                 hasPathSignalCamera = false;
             transform.position = target.Position;
             transform.rotation = target.Rotation;
+            rain?.Follow(transform);
+            if (gamePipeline != null && GameSettings.ActiveLightingMode == 0)
+            {
+                if (mapReflection == null && GameCore.IsReady()) mapReflection = new MapReflection(gameCamera);
+                mapReflection?.Update(transform.position);
+            }
+            else if (mapReflection != null)
+            {
+                mapReflection.Dispose();
+                mapReflection = null;
+            }
+            if (environmentRefreshPending && (mapReflection != null || GameCore.IsReady()))
+            {
+                // Apply the final sky once after settings changes in this frame.
+                DynamicGI.UpdateEnvironment();
+                environmentRefreshPending = false;
+            }
             bakedLighting.Update(transform.position);
             mapLights.Update(world, transform.position, transform.forward);
         }

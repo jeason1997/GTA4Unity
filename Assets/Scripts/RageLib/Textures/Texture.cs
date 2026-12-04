@@ -35,7 +35,9 @@ namespace RageLib.Textures
 
         private RageUnityTexture _thumbnailCache;
         private RageUnityTexture _modelTexture;
-        private static readonly Dictionary<(Hash128, uint, uint, TextureType, int), RageUnityTexture> modelTextures = new();
+        private RageUnityTexture _modelNormal;
+        private RageUnityTexture _modelMask;
+        private static readonly Dictionary<(Hash128, uint, uint, TextureType, int, ModelTextureUsage), RageUnityTexture> modelTextures = new();
 
         internal Texture(TextureInfo info)
         {
@@ -124,21 +126,25 @@ namespace RageLib.Textures
             return Decode(0);
         }
 
-        internal RageUnityTexture DecodeForModel()
+        internal RageUnityTexture DecodeForModel(ModelTextureUsage usage = ModelTextureUsage.Color)
         {
             // Many TXDs repeat names at different resolutions. Share GPU uploads only
             // after the model resolved its own dictionary and the mip data matches.
             lock (modelTextures)
             {
-                if (_modelTexture != null) return _modelTexture;
+                ref RageUnityTexture result = ref _modelTexture;
+                if (usage == ModelTextureUsage.Normal) result = ref _modelNormal;
+                if (usage == ModelTextureUsage.Mask) result = ref _modelMask;
+                if (result != null) return result;
                 var hash = Hash128.Compute(TextureData, TextureDataOffset, TextureDataLength);
-                var key = (hash, Width, Height, TextureType, Levels);
-                if (!modelTextures.TryGetValue(key, out _modelTexture))
+                var key = (hash, Width, Height, TextureType, Levels, usage);
+                if (!modelTextures.TryGetValue(key, out result))
                 {
-                    _modelTexture = Decode();
-                    modelTextures.Add(key, _modelTexture);
+                    result = Decode();
+                    result.usage = usage;
+                    modelTextures.Add(key, result);
                 }
-                return _modelTexture;
+                return result;
             }
         }
 
@@ -235,7 +241,7 @@ namespace RageLib.Textures
         {
             GetMipRange(level, out int offset, out int size);
             Buffer.BlockCopy(data, 0, TextureData, offset, size);
-            _modelTexture = null;
+            _modelTexture = _modelNormal = _modelMask = null;
         }
 
         #region Implementation of IDisposable
@@ -243,7 +249,7 @@ namespace RageLib.Textures
         public void Dispose()
         {
             Info = null;
-            _modelTexture = null;
+            _modelTexture = _modelNormal = _modelMask = null;
 
             if (_thumbnailCache != null)
             {

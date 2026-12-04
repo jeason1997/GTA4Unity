@@ -5,7 +5,7 @@ using UnityEngine.Rendering.Universal;
 namespace IVUnity.ECS
 {
     public enum EdgeSmoothing { Off, FXAA, SMAA, MSAA2, MSAA4, SMAAWithMSAA4 }
-    public enum MapWeather { Clear, Cloudy, Foggy, ExtraSunny, PartlyCloudy }
+    public enum MapWeather { Clear, Cloudy, Foggy, ExtraSunny, PartlyCloudy, Rain }
 
     [Serializable]
     public sealed class DisplayOptions

@@ -147,7 +147,7 @@ namespace IVUnity.ECS.GameMode
             gi.ambientProbeDimmer.Override(0.2f);
             gi.bounceCount.Override(3);
             var reflections = rayTracingProfile.Add<ScreenSpaceReflection>(true);
-            reflections.enabledTransparent.Override(false);
+            reflections.enabledTransparent.Override(true);
             reflections.tracing.Override(RayCastingMode.RayTracing);
             reflections.mode.Override(RayTracingMode.Quality);
             reflections.reflectSky.Override(true);
@@ -171,7 +171,7 @@ namespace IVUnity.ECS.GameMode
             cameraData.customRenderingSettings = true;
             foreach (var field in new[] { FrameSettingsField.RayTracing, FrameSettingsField.SSGI, FrameSettingsField.SSAO,
                 FrameSettingsField.Postprocess, FrameSettingsField.ExposureControl, FrameSettingsField.ShadowMaps,
-                FrameSettingsField.LensFlareDataDriven, FrameSettingsField.Bloom })
+                FrameSettingsField.LensFlareDataDriven, FrameSettingsField.Bloom, FrameSettingsField.TransparentSSR })
             {
                 cameraData.renderingPathCustomFrameSettings.SetEnabled(field, true);
                 cameraData.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)field] = true;

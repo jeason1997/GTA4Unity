@@ -7,6 +7,8 @@ Shader "Skybox/ProceduralSky"
         [HideInInspector] _BakedSunDirection ("Baked Sun Direction", Vector) = (0,0,0,0)
         [HideInInspector] _BakeSkyRadiance ("Bake Sky Radiance", Float) = 0
         [HideInInspector] _WeatherOvercast ("Weather Overcast", Float) = 0
+        [HideInInspector] _RainSky ("Rain Sky", Float) = 0
+        [HideInInspector] _WeatherOvercastTint ("Weather Overcast Tint", Vector) = (0.88, 0.94, 1, 0)
         [HideInInspector] _SkyCapture ("Sky Capture", Float) = 0
         [HideInInspector] _SkyFaceForward ("Sky Face Forward", Vector) = (0,0,1,0)
         [HideInInspector] _SkyFaceRight ("Sky Face Right", Vector) = (1,0,0,0)
@@ -71,6 +73,8 @@ Shader "Skybox/ProceduralSky"
             float4 _BakedSunDirection;
             float _BakeSkyRadiance;
             float _WeatherOvercast;
+            float4 _WeatherOvercastTint;
+            float _RainSky;
             float _SkyCapture;
             float4 _SkyFaceForward;
             float4 _SkyFaceRight;
@@ -153,7 +157,11 @@ Shader "Skybox/ProceduralSky"
                 }
 
                 float grey = dot(skyColor, float3(0.2126, 0.7152, 0.0722));
-                skyColor = lerp(skyColor, grey * float3(0.88, 0.94, 1.0), _WeatherOvercast);
+                skyColor = lerp(skyColor, grey * _WeatherOvercastTint.rgb, _WeatherOvercast);
+                // Cloud cover limits sky radiance before either pipeline applies its tonemapper.
+                float overcastLuminance = 0.38 * grey / (0.42 + grey);
+                float3 rainSky = overcastLuminance * float3(0.79, 0.90, 1.04);
+                skyColor = lerp(skyColor, rainSky, _RainSky);
                 skyColor *= _Exposure;
                 if (bakeSky) return half4(skyColor, 1.0);
 

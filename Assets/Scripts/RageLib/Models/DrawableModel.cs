@@ -10,6 +10,8 @@ using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
+internal enum ModelTextureUsage { Color, Normal, Mask }
+
 public class Model3DGroup : GeometryModel3D
 {
     public List<GeometryModel3D> Children = new List<GeometryModel3D>();
@@ -44,7 +46,7 @@ public class MeshGeometry3D
         public Color32 color;
     }
 
-    public Mesh GetUnityMesh()
+    public Mesh GetUnityMesh(bool calculateTangents = false, int terrainLayers = 0)
     {
         var mesh = new Mesh();
         if (boneWeights != null && boneWeights.Length == positions.Length)
@@ -53,11 +55,33 @@ public class MeshGeometry3D
         if (positions != null) mesh.SetVertices(positions);
         if (normals != null && normals.Length == positions.Length) mesh.SetNormals(normals);
         if (textureCoordinates != null && textureCoordinates.Length == positions.Length) mesh.SetUVs(0, textureCoordinates);
-        if (colors != null && colors.Length == positions.Length) mesh.SetColors(colors);
+        if (terrainLayers >= 2)
+            mesh.SetColors(GetLayeredTerrainWeights(terrainLayers));
+        else if (colors != null && colors.Length == positions.Length)
+            mesh.SetColors(colors);
         if (triangleIndices != null) mesh.SetIndices(triangleIndices, MeshTopology.Triangles, 0);
+        if (calculateTangents && normals?.Length == positions?.Length &&
+            textureCoordinates?.Length == positions?.Length && triangleIndices is { Length: > 0 })
+            mesh.RecalculateTangents();
         mesh.RecalculateBounds();
         mesh.UploadMeshData(true);
         return mesh;
+    }
+
+    private Color[] GetLayeredTerrainWeights(int layers)
+    {
+        var weights = new Color[positions.Length];
+        for (int i = 0; i < weights.Length; i++)
+        {
+            Color source = colors != null && i < colors.Length ? colors[i] : Color.clear;
+            float top = layers >= 4 ? source.b : 0f;
+            float middle = layers >= 3 ? source.g * (1f - top) : 0f;
+            float bottom = source.r * (1f - top - middle);
+            // RAGE layers use successive lerps. LayeredLit takes each upper
+            // layer's coverage directly, with the main layer filling the rest.
+            weights[i] = new Color(bottom, middle, top, 1f);
+        }
+        return weights;
     }
 
     Mesh BuildSkinnedMesh(Mesh mesh)
@@ -228,6 +252,8 @@ public class RageUnityTexture
     public int height;
     public TextureFormat format;
     public TextureType rageTextureType;
+    internal ModelTextureUsage usage;
+    private bool IsLinear => usage != ModelTextureUsage.Color;
     public bool mipChain;
     public RageLib.Textures.Texture textureFile;
 
@@ -257,6 +283,9 @@ public class RageUnityTexture
         bool decodeBlocks = textureFile != null &&
                             (format == TextureFormat.DXT1 || format == TextureFormat.DXT5) &&
                             !SystemInfo.SupportsTextureFormat(format);
+        if (textureFile != null && usage == ModelTextureUsage.Normal && MaterialResolver.UsesHardwareMaterials &&
+            (format is TextureFormat.DXT1 or TextureFormat.DXT5 || rageTextureType == TextureType.A8R8G8B8))
+            return CacheTexture(CreateHardwareNormalTexture(maxDecodedPixels, maxDecodedEdge));
         if (textureFile != null && TryCreateFilteredTexture(decodeBlocks, out var filtered))
             return CacheTexture(filtered);
         int uploadLevel = level;
@@ -277,7 +306,7 @@ public class RageUnityTexture
         Color32[] pixels = decodeBlocks ? TextureDecoder.DecodeBlocks(textureFile.GetMipSpan(uploadLevel),
             sourceWidth, sourceHeight, rageTextureType, downsampleLevels) : null;
         var texture = new Texture2D(uploadWidth, uploadHeight,
-            decodeBlocks ? TextureFormat.RGBA32 : format, uploadMipChain);
+            decodeBlocks ? TextureFormat.RGBA32 : format, uploadMipChain, IsLinear);
         texture.name = name;
 
         if (textureFile != null)
@@ -301,6 +330,34 @@ public class RageUnityTexture
 
         texture.Apply(decodeBlocks && uploadMipChain, true);
         return CacheTexture(texture);
+    }
+
+    private Texture2D CreateHardwareNormalTexture(int maxPixels, int maxEdge)
+    {
+        // HDRP expects Unity's normal representation. The source encodes X in red
+        // or alpha and uses the opposite tangent-space Y convention.
+        bool compressed = format is TextureFormat.DXT1 or TextureFormat.DXT5;
+        var (mip, downsample) = compressed && maxPixels > 0 && maxEdge > 0
+            ? SelectDecodedMip(maxPixels, maxEdge) : (level, 0);
+        int sourceWidth = (int)textureFile.GetWidth(mip);
+        int sourceHeight = (int)textureFile.GetHeight(mip);
+        var data = textureFile.GetMipSpan(mip);
+        var pixels = compressed
+            ? TextureDecoder.DecodeBlocks(data, sourceWidth, sourceHeight, rageTextureType, downsample)
+            : MemoryMarshal.Cast<byte, Color32>(data).ToArray();
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            var pixel = pixels[i];
+            byte x = pixel.a + pixel.r <= 255 ? pixel.a : pixel.r;
+            pixels[i] = new Color32(x, (byte)(255 - pixel.g), 255, 255);
+        }
+        int step = 1 << downsample;
+        var texture = new Texture2D((sourceWidth + step - 1) / step, (sourceHeight + step - 1) / step,
+            TextureFormat.RGBA32, true, true) { name = name };
+        texture.SetPixels32(pixels);
+        SetTextureFiltering(texture);
+        texture.Apply(true, true);
+        return texture;
     }
 
     private Texture2D CacheTexture(Texture2D texture)
@@ -366,7 +423,7 @@ public class RageUnityTexture
             int validMipCount = CountAvailableCompressedMips();
             if (validMipCount < 2) return false;
 
-            texture = new Texture2D(width, height, format, validMipCount, false);
+            texture = new Texture2D(width, height, format, validMipCount, IsLinear);
             bool opaque = format == TextureFormat.DXT1 && MaterialResolver.UsesHardwareMaterials;
             for (int mip = 0; mip < validMipCount; mip++)
             {
@@ -383,7 +440,7 @@ public class RageUnityTexture
         {
             if (rageTextureType != TextureType.A8R8G8B8) return false;
 
-            texture = new Texture2D(width, height, format, true);
+            texture = new Texture2D(width, height, format, true, IsLinear);
             using var data = textureFile.GetTextureDataNative(level, Allocator.TempJob);
             texture.SetPixelData(data, 0);
             texture.Apply(true, true);

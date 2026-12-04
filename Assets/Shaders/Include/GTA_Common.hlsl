@@ -202,6 +202,53 @@ GTA_Varyings_Shadow GTA_VertexShadow(GTA_Attributes v, float3 lightDir)
 //   _ADDITIONAL_LIGHT_SHADOWS       — shadows from additional lights
 //   _SCREEN_SPACE_OCCLUSION         — SSAO integration
 // ---------------------------------------------------------------------------
+half _GTA_Wetness;
+float4 _GTA_MapReflectionOrigin;
+half4 _GTA_MapReflectionDecode;
+TEXTURECUBE(_GTA_MapReflection);
+SAMPLER(sampler_GTA_MapReflection);
+
+half3 GTA_MapEnvironmentReflection(float3 direction, float3 positionWS, half roughness)
+{
+    half3 sky = GlossyEnvironmentReflection(direction, roughness, 1.0);
+    UNITY_BRANCH if (_GTA_MapReflectionOrigin.w == 0.0) return sky;
+    half weight = 1.0 - smoothstep(25.0, 100.0, distance(positionWS, _GTA_MapReflectionOrigin.xyz));
+    UNITY_BRANCH if (weight <= 0.0) return sky;
+    half4 captured = SAMPLE_TEXTURECUBE_LOD(_GTA_MapReflection, sampler_GTA_MapReflection,
+        direction, PerceptualRoughnessToMipmapLevel(roughness));
+    return lerp(sky, DecodeHDREnvironment(captured, _GTA_MapReflectionDecode), weight);
+}
+
+// Smooth world-space coverage keeps shallow pools fixed as the camera moves.
+float GTA_WaterPatch(float2 p)
+{
+    const float2 hash = float2(0.06711056, 0.00583715);
+    float2 cell = floor(p);
+    float2 blend = smoothstep(0.0, 1.0, frac(p));
+    float a = frac(52.9829189 * frac(dot(cell, hash)));
+    float b = frac(52.9829189 * frac(dot(cell + float2(1, 0), hash)));
+    float c = frac(52.9829189 * frac(dot(cell + float2(0, 1), hash)));
+    float d = frac(52.9829189 * frac(dot(cell + 1.0, hash)));
+    return lerp(lerp(a, b, blend.x), lerp(c, d, blend.x), blend.y);
+}
+
+half3 GTA_WetLighting(half3 dry, float3 positionWS, float3 normalWS, float3 viewDir)
+{
+    UNITY_BRANCH if (_GTA_Wetness <= 0.0 || normalWS.y < 0.55) return dry;
+    half wet = _GTA_Wetness * smoothstep(0.55, 0.94, normalWS.y);
+    float2 p = positionWS.xz;
+    float coverage = GTA_WaterPatch(p * float2(0.37, 0.54)) * 0.75
+        + GTA_WaterPatch(p * 1.3 + 16.0) * 0.25;
+    half puddle = smoothstep(0.49, 0.69, coverage) * smoothstep(0.88, 0.99, normalWS.y);
+    float3 waterNormal = normalize(lerp(normalWS, float3(0, 1, 0), puddle));
+    half smoothness = 1.0 - saturate(dot(waterNormal, viewDir));
+    half fresnel = 0.04 + 0.96 * pow(smoothness, 5.0);
+    half coat = lerp(fresnel * 0.55, 0.12 + 0.88 * pow(smoothness, 2.5), puddle);
+    half3 reflection = GTA_MapEnvironmentReflection(reflect(-viewDir, waterNormal), positionWS, lerp(0.23, 0.045, puddle));
+    half3 wetSurface = lerp(dry * lerp(0.64, 0.38, puddle), reflection, coat);
+    return lerp(dry, wetSurface, wet);
+}
+
 half3 GTA_Lighting(half3 albedo, float3 normalWS, float3 positionWS)
 {
     UNITY_BRANCH if (_GTA_FunlandOnly > 0.5) return albedo;
@@ -235,7 +282,7 @@ half3 GTA_Lighting(half3 albedo, float3 normalWS, float3 positionWS)
         }
     #endif
 
-    return clamp(albedo * lighting, 0.0, 16.0);
+    return GTA_WetLighting(clamp(albedo * lighting, 0.0, 16.0), positionWS, normalWS, viewDir);
 }
 
 // Game camera enables indirect fill for surfaces the sun does not reach.
@@ -293,7 +340,7 @@ half3 GTA_LightingWithShadow(half3 albedo, float3 normalWS, float3 positionWS)
         }
     #endif
 
-    return clamp(albedo * lighting, 0.0, 16.0);
+    return GTA_WetLighting(clamp(albedo * lighting, 0.0, 16.0), positionWS, normalWS, viewDir);
 }
 
 // ---------------------------------------------------------------------------

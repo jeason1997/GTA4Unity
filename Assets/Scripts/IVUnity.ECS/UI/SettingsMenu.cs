@@ -93,9 +93,9 @@ namespace IVUnity.ECS.UI
                     2 => FunlandLightingBindings.Available ? "光追烘焙版" : "光追烘焙版（缺少数据）",
                     _ => "实时太阳光"
                 }) + (GameSettings.LightingRestartRequired ? "（重启后生效）" : "")).name = "settings-lighting-mode";
-            var weather = new[] { "晴朗", "多云", "雾天", "晴空", "晴间多云" };
+            var weather = new[] { "晴朗", "多云", "雾天", "晴空", "晴间多云", "雨天" };
             bool EnvironmentEnabled() => GameSettings.SupportsEnvironmentSettings(GameSettings.ActiveLightingMode);
-            Choice(worldRows, "天气", new[] { 3, 0, 4, 1, 2 }, () => (int)Options.weather,
+            Choice(worldRows, "天气", new[] { 3, 0, 4, 1, 2, 5 }, () => (int)Options.weather,
                 v => Options.weather = (MapWeather)v, v => EnvironmentEnabled() ? weather[v] : "跟随烘焙光照",
                 EnvironmentEnabled).name = "settings-weather";
             Range(worldRows, "时间", 0, DisplayOptions.MinutesPerDay - 1, () => Options.timeMinutes,

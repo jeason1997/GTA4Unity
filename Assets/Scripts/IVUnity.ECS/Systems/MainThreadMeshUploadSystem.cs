@@ -116,7 +116,9 @@ namespace IVUnity.ECS
                         var f = prepared[i];
                         Mesh mesh;
                         using (CreateStreamedMesh.Auto())
-                            mesh = f.Geometry.GetUnityMesh();
+                            mesh = hardwareMaterials
+                                ? f.Geometry.GetUnityMesh(HasRealPixels(f.Material?.normalTex), f.Material?.layerTextures?.Length ?? 0)
+                                : f.Geometry.GetUnityMesh();
 
                         Material mat = null;
                         if (f.Material == null)
@@ -152,9 +154,7 @@ namespace IVUnity.ECS
 
                             if (f.Material.layerTextures != null && f.Material.layerTextures.Length > 1)
                             {
-                                // The current HDRP terrain material binds the first layer only.
-                                int layerCount = hardwareMaterials ? 1 : f.Material.layerTextures.Length;
-                                var layers = new Texture2D[layerCount];
+                                var layers = new Texture2D[f.Material.layerTextures.Length];
                                 for (int li = 0; li < layers.Length; li++)
                                 {
                                     var lt = f.Material.layerTextures[li];
@@ -166,12 +166,13 @@ namespace IVUnity.ECS
                             {
                                 var embedded = diffuseResolved ? f.Material.mainTex.GetUnityTexture() : null;
                                 var normal = normalResolved ? f.Material.normalTex.GetUnityTexture() : null;
-                                var specular = specularResolved && !hardwareMaterials ? f.Material.specularTex.GetUnityTexture() : null;
+                                var specular = specularResolved ? f.Material.specularTex.GetUnityTexture() : null;
                                 bool streetLampEmission = entry.LightRole == MapLightRole.StreetLamp &&
                                     (f.Material.shaderName is "gta_emissive" or "gta_emissivenight" or "gta_emissivestrong");
                                 mat = MaterialResolver.Build(f.Material.shaderName, embedded, normal, specular,
                                     nightEmission?[i] == true || streetLampEmission, result.IsTimedObject, streetLampEmission,
-                                    f.Material.alphaEmission, f.Material.emissiveMultiplier);
+                                    f.Material.alphaEmission, f.Material.emissiveMultiplier,
+                                    upwardSurface: hardwareMaterials && IsMostlyUpward(f.Geometry.normals));
                             }
                         }
 
@@ -282,6 +283,15 @@ namespace IVUnity.ECS
         {
             if (trafficLensMesh != null) Object.Destroy(trafficLensMesh);
             foreach (var texture in trafficLensTextures.Values) Object.Destroy(texture);
+        }
+
+        private static bool IsMostlyUpward(Vector3[] normals)
+        {
+            if (normals is not { Length: > 0 }) return false;
+            int upward = 0;
+            foreach (Vector3 normal in normals)
+                if (normal.y > .75f) upward++;
+            return upward >= normals.Length * .75f;
         }
 
         private static bool HasRealPixels(global::RageUnityTexture rut)
