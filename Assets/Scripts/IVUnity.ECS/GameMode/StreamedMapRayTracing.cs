@@ -51,6 +51,17 @@ namespace IVUnity.ECS.GameMode
         }
 
         private readonly Dictionary<Entity, Instance> instances = new();
+        private sealed class SceneInstance
+        {
+            public int Handle;
+            public Mesh Mesh;
+            public int MaterialSignature;
+            public Matrix4x4 Transform;
+        }
+
+        private readonly Dictionary<SceneRayTracingMesh, SceneInstance> sceneInstances = new();
+        private readonly List<SceneRayTracingMesh> removedSceneMeshes = new();
+        private readonly List<Material> sceneMaterials = new();
         private sealed class InstanceBatch
         {
             public MaterialMeshInfo Binding;
@@ -302,8 +313,9 @@ namespace IVUnity.ECS.GameMode
                 }
                 if (now < pathSettleUntil) pipeline.ResetPathTracing(attachedCamera);
             }
-            bool waterChanged = SyncPathWater();
-            if (!waterChanged && hasBuilt && entityOrder == lastEntityOrder &&
+            bool nonMapGeometryChanged = SyncPathWater();
+            nonMapGeometryChanged |= SyncSceneMeshes();
+            if (hasBuilt && entityOrder == lastEntityOrder &&
                 lastLimited == limitToEffectReach && lastReach == effectReach && lastCullingMatrix.Equals(cullingMatrix))
             {
                 bool dirty = false;
@@ -317,7 +329,8 @@ namespace IVUnity.ECS.GameMode
                 }
                 if (!dirty)
                 {
-                    if (!lastOrigin.Equals(origin)) SubmitBuild(context, origin);
+                    if (nonMapGeometryChanged || !lastOrigin.Equals(origin)) SubmitBuild(context, origin);
+                    if (nonMapGeometryChanged) ResetPathAfterGeometryChange(pipeline);
                     return;
                 }
             }
@@ -327,7 +340,7 @@ namespace IVUnity.ECS.GameMode
             lastLimited = limitToEffectReach;
             lastReach = effectReach;
             lastCullingMatrix = cullingMatrix;
-            bool geometryChanged = !hasBuilt || waterChanged;
+            bool geometryChanged = !hasBuilt || nonMapGeometryChanged;
             currentCandidates.Clear();
             int capacity = 0;
             foreach (var chunk in chunks) capacity += chunk.Count;
@@ -388,11 +401,14 @@ namespace IVUnity.ECS.GameMode
 
             if (!geometryChanged && lastOrigin.Equals(origin)) return;
             SubmitBuild(context, origin);
-            if (geometryChanged && !realtime)
-            {
-                pathSettleUntil = Time.realtimeSinceStartup + PathSceneSettleSeconds;
-                pipeline.ResetPathTracing(attachedCamera);
-            }
+            if (geometryChanged) ResetPathAfterGeometryChange(pipeline);
+        }
+
+        private void ResetPathAfterGeometryChange(HDRenderPipeline pipeline)
+        {
+            if (realtime) return;
+            pathSettleUntil = Time.realtimeSinceStartup + PathSceneSettleSeconds;
+            pipeline.ResetPathTracing(attachedCamera);
         }
 
         private void SubmitBuild(ScriptableRenderContext context, Vector3 origin)
@@ -436,6 +452,104 @@ namespace IVUnity.ECS.GameMode
                 Binding = binding, Transform = transform, Handle = handle
             };
             return removed || handle != 0;
+        }
+
+        private bool SyncSceneMeshes()
+        {
+            bool changed = false;
+            removedSceneMeshes.Clear();
+            foreach (var entry in sceneInstances)
+            {
+                var item = entry.Key;
+                if (item != null && SceneRayTracingMesh.Active.Contains(item) && SceneMeshAvailable(item)) continue;
+                accelerationStructure.RemoveInstance(entry.Value.Handle);
+                removedSceneMeshes.Add(item);
+                changed = true;
+            }
+            foreach (var item in removedSceneMeshes) sceneInstances.Remove(item);
+
+            foreach (var item in SceneRayTracingMesh.Active)
+            {
+                if (item == null || !SceneMeshAvailable(item)) continue;
+                var renderer = item.Renderer;
+                var mesh = item.Filter.sharedMesh;
+                renderer.GetSharedMaterials(sceneMaterials);
+                var signature = new HashCode();
+                signature.Add(renderer.shadowCastingMode);
+                signature.Add(renderer.rayTracingMode);
+                signature.Add(renderer.gameObject.layer);
+                signature.Add(renderer.renderingLayerMask);
+                signature.Add(mesh.subMeshCount);
+                foreach (var material in sceneMaterials)
+                {
+                    signature.Add(material);
+                    if (material != null) signature.Add(material.ComputeCRC());
+                }
+                int materialSignature = signature.ToHashCode();
+                Matrix4x4 transform = renderer.localToWorldMatrix;
+
+                if (sceneInstances.TryGetValue(item, out var instance))
+                {
+                    if (instance.Mesh == mesh && instance.MaterialSignature == materialSignature)
+                    {
+                        if (!instance.Transform.Equals(transform))
+                        {
+                            accelerationStructure.UpdateInstanceTransform(instance.Handle, transform);
+                            instance.Transform = transform;
+                            changed = true;
+                        }
+                        continue;
+                    }
+                    accelerationStructure.RemoveInstance(instance.Handle);
+                    sceneInstances.Remove(item);
+                    changed = true;
+                }
+
+                int handle = AddSceneMesh(renderer, mesh.subMeshCount);
+                if (handle == 0) continue;
+                sceneInstances.Add(item, new SceneInstance
+                {
+                    Handle = handle,
+                    Mesh = mesh,
+                    MaterialSignature = materialSignature,
+                    Transform = transform
+                });
+                changed = true;
+            }
+            return changed;
+        }
+
+        private bool SceneMeshAvailable(SceneRayTracingMesh item)
+        {
+            var renderer = item.Renderer;
+            return renderer != null && renderer.enabled && !renderer.forceRenderingOff &&
+                renderer.rayTracingMode != UnityEngine.Experimental.Rendering.RayTracingMode.Off &&
+                item.Filter != null && item.Filter.sharedMesh != null &&
+                (camera.cullingMask & (1 << renderer.gameObject.layer)) != 0;
+        }
+
+        private int AddSceneMesh(MeshRenderer renderer, int subMeshCount)
+        {
+            var flags = new RayTracingSubMeshFlags[subMeshCount];
+            uint mask = 0;
+            bool doubleSided = false;
+            for (int i = 0; i < subMeshCount && i < sceneMaterials.Count; i++)
+            {
+                var material = sceneMaterials[i];
+                if (!TryGetMaterialEffects(material, out uint effects, out flags[i]))
+                {
+                    flags[i] = RayTracingSubMeshFlags.Disabled;
+                    continue;
+                }
+                mask |= effects;
+                doubleSided |= material.IsKeywordEnabled("_DOUBLESIDED_ON");
+            }
+
+            if (mask == 0) return 0;
+            const uint opaqueShadowEffect = 0x04;
+            if (renderer.shadowCastingMode == ShadowCastingMode.Off) mask &= ~opaqueShadowEffect;
+            if (renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly) mask &= opaqueShadowEffect;
+            return mask == 0 ? 0 : accelerationStructure.AddInstance(renderer, flags, !doubleSided, mask: mask);
         }
 
         private bool SyncPathWater()
@@ -488,6 +602,7 @@ namespace IVUnity.ECS.GameMode
             pathWaterHandle = 0;
             pathWaterDepthHandles.Clear();
             instances.Clear();
+            sceneInstances.Clear();
             batches.Clear();
             changedBatches.Clear();
             previousCandidates.Clear();
@@ -690,22 +805,32 @@ namespace IVUnity.ECS.GameMode
             if (binding.HasMaterialMeshIndexRange || binding.Mesh <= 0 || binding.Material <= 0) return false;
             var mesh = graphics.GetMesh(binding.MeshID);
             var material = graphics.GetMaterial(binding.MaterialID);
-            if (mesh == null || material == null || material.GetTag("RenderPipeline", false) != "HDRenderPipeline")
+            if (mesh == null || !TryGetMaterialEffects(material, out uint mask, out var flags))
                 return false;
-
-            bool transparent = material.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT");
-            if (transparent && realtime) return false;
-            bool cutout = material.IsKeywordEnabled("_ALPHATEST_ON") && !HasConstantOpaqueAlpha(material);
             config = new RayTracingMeshInstanceConfig
             {
                 mesh = mesh,
                 material = material,
                 subMeshIndex = binding.SubMesh,
-                subMeshFlags = RayTracingSubMeshFlags.Enabled |
-                    (transparent || cutout ? RayTracingSubMeshFlags.UniqueAnyHitCalls : RayTracingSubMeshFlags.ClosestHitOnly),
+                subMeshFlags = flags,
                 enableTriangleCulling = !material.IsKeywordEnabled("_DOUBLESIDED_ON"),
-                mask = transparent ? PathTracingEffect : OpaqueMapEffects
+                mask = mask
             };
+            return true;
+        }
+
+        private bool TryGetMaterialEffects(Material material, out uint mask, out RayTracingSubMeshFlags flags)
+        {
+            mask = 0;
+            flags = RayTracingSubMeshFlags.Disabled;
+            if (material == null || material.GetTag("RenderPipeline", false) != "HDRenderPipeline")
+                return false;
+            bool transparent = material.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT");
+            if (transparent && realtime) return false;
+            bool cutout = material.IsKeywordEnabled("_ALPHATEST_ON") && !HasConstantOpaqueAlpha(material);
+            flags = RayTracingSubMeshFlags.Enabled |
+                (transparent || cutout ? RayTracingSubMeshFlags.UniqueAnyHitCalls : RayTracingSubMeshFlags.ClosestHitOnly);
+            mask = transparent ? PathTracingEffect : OpaqueMapEffects;
             return true;
         }
 
