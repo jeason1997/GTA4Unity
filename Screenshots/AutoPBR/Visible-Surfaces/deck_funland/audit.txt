@@ -1,0 +1,5 @@
+natural-original bridgetarnj5_f count=1 bounds=(-1043.736, 13.424, 616.652) camera=(-1044.138, 15.800, 611.000) rotation=(0.19034, 0.06847, -0.01331, 0.97924) normal= mask=
+natural-auto bridgetarnj5_f count=1 bounds=(-1043.736, 13.424, 616.652) camera=(-1044.138, 15.800, 611.000) rotation=(0.19034, 0.06847, -0.01331, 0.97924) normal=28CEC9F80C920985_normal_oth.dds mask=E88A86DA52859B0C_chR_rough.dds (HDRP mask)
+side-original bridgetarnj5_f count=1 bounds=(-1043.736, 13.424, 616.652) camera=(-1044.138, 15.800, 611.000) rotation=(0.19034, 0.06847, -0.01331, 0.97924) normal= mask=
+side-auto bridgetarnj5_f count=1 bounds=(-1043.736, 13.424, 616.652) camera=(-1044.138, 15.800, 611.000) rotation=(0.19034, 0.06847, -0.01331, 0.97924) normal=28CEC9F80C920985_normal_oth.dds mask=E88A86DA52859B0C_chR_rough.dds (HDRP mask)
+locator bridgetarnj5_f count=1 bounds=(-1043.736, 13.424, 616.652) camera=(-1044.138, 15.800, 611.000) rotation=(0.19034, 0.06847, -0.01331, 0.97924) normal= mask=

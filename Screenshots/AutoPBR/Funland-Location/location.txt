@@ -1,0 +1,4 @@
+Entity=Entity(201616:1) mesh= submesh=0 center=(-1041.59600, 18.13192, 580.61900) extents=float3(0.1987305f, 0.2260141f, 0.2255346f) albedo=pack:/bm_metal_black.dds
+original: camera=(-1040.12000, 17.49000, 574.85000) rotation=(-0.05106, -0.12499, -0.00644, 0.99082) smoothness=0.000 mask= normal=
+autopbr: camera=(-1040.12000, 17.49000, 574.85000) rotation=(-0.05106, -0.12499, -0.00644, 0.99082) smoothness=0.000 mask=549F3F15B4080539_chR_rough.dds (HDRP mask) normal=7E82E562384C866A_normal_oth.dds
+locator: camera=(-1040.12000, 17.49000, 574.85000) rotation=(-0.05106, -0.12499, -0.00644, 0.99082) smoothness=0.000 mask= normal=

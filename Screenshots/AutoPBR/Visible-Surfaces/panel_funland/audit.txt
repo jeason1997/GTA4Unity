@@ -1,0 +1,5 @@
+natural-original ldmetalpanelshiny_resize count=142 bounds=(-1189.237, 18.608, 654.725) camera=(-1183.000, 18.200, 653.000) rotation=(-0.02016, -0.38179, -0.00833, 0.92399) normal= mask=
+natural-auto ldmetalpanelshiny_resize count=142 bounds=(-1189.237, 18.608, 654.725) camera=(-1183.000, 18.200, 653.000) rotation=(-0.02016, -0.38179, -0.00833, 0.92399) normal=8B3B49E40CD392D2_normal_oth.dds mask=7E699940665B1F78_chR_rough.dds (HDRP mask)
+side-original ldmetalpanelshiny_resize count=142 bounds=(-1189.237, 18.608, 654.725) camera=(-1183.000, 18.200, 653.000) rotation=(-0.02016, -0.38179, -0.00833, 0.92399) normal= mask=
+side-auto ldmetalpanelshiny_resize count=142 bounds=(-1189.237, 18.608, 654.725) camera=(-1183.000, 18.200, 653.000) rotation=(-0.02016, -0.38179, -0.00833, 0.92399) normal=8B3B49E40CD392D2_normal_oth.dds mask=7E699940665B1F78_chR_rough.dds (HDRP mask)
+locator ldmetalpanelshiny_resize count=142 bounds=(-1189.237, 18.608, 654.725) camera=(-1183.000, 18.200, 653.000) rotation=(-0.02016, -0.38179, -0.00833, 0.92399) normal= mask=

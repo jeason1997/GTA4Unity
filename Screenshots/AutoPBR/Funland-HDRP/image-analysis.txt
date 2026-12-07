@@ -1,0 +1,4 @@
+original vs author: channel MAE=0.532/255; pixels with any channel >=8: 1.365%
+original vs restored: channel MAE=0.161/255; pixels with any channel >=8: 0.079%
+facade: MAE original/author=0.777, original/restored=0.220
+foreground pavement: MAE original/author=0.471, original/restored=0.174

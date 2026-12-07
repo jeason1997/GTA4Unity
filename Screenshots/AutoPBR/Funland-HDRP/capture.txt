@@ -1,0 +1,3 @@
+original.png camera=(-1037.87500, 16.77074, 566.04770) rotation=(-0.05708, -0.21352, -0.01250, 0.97519) rtas=4226 time=720 weather=Clear lit=917410
+author.png camera=(-1037.87500, 16.77074, 566.04770) rotation=(-0.05708, -0.21352, -0.01250, 0.97519) rtas=4226 time=720 weather=Clear lit=917027
+restored.png camera=(-1037.87500, 16.77074, 566.04770) rotation=(-0.05708, -0.21352, -0.01250, 0.97519) rtas=4226 time=720 weather=Clear lit=916491

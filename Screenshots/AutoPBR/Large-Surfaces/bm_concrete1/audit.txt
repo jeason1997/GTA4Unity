@@ -1,0 +1,3 @@
+original target=bm_concrete1 entities=14 time=720 weather=Clear camera=(-1100.00000, 15.50000, 584.00000) rotation=(0.15176, 0.33914, -0.05554, 0.92675) smoothness=0.000 mask= normal=pack:/bm_concrete1_n.dds@DXT1
+autopbr target=bm_concrete1 entities=14 time=720 weather=Clear camera=(-1100.00000, 15.50000, 584.00000) rotation=(0.15176, 0.33914, -0.05554, 0.92675) smoothness=0.000 mask=7992EE0288330C4F_chR_rough.dds (HDRP mask) normal=81A072E9F1BDFB1E_normal_oth.dds
+locator target=bm_concrete1 entities=14 time=720 weather=Clear camera=(-1100.00000, 15.50000, 584.00000) rotation=(0.15176, 0.33914, -0.05554, 0.92675) smoothness=0.000 mask= normal=pack:/bm_concrete1_n.dds@DXT1

@@ -1,0 +1,3 @@
+original count=1 camera=(-1026.88400, 16.63828, 626.94560) rotation=(-0.05221, 0.31137, 0.01714, 0.94870) normal= mask=
+autopbr count=1 camera=(-1026.88400, 16.63828, 626.94560) rotation=(-0.05221, 0.31137, 0.01714, 0.94870) normal=FB11AB0C788CC756_normal_oth.dds mask=F93855246039316C_chG_rough.dds (HDRP mask)
+locator count=1 camera=(-1026.88400, 16.63828, 626.94560) rotation=(-0.05221, 0.31137, 0.01714, 0.94870) normal= mask=

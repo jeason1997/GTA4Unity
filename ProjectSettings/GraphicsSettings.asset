@@ -27,13 +27,15 @@ GraphicsSettings:
     m_Shader: {fileID: 102, guid: 0000000000000000f000000000000000, type: 0}
   m_VideoShadersIncludeMode: 2
   m_AlwaysIncludedShaders:
-  - {fileID: 4800000, guid: 933532a4fcc9baf4fa0491de14d08ed7, type: 3}
   - {fileID: 7, guid: 0000000000000000f000000000000000, type: 0}
   - {fileID: 15104, guid: 0000000000000000f000000000000000, type: 0}
   - {fileID: 15105, guid: 0000000000000000f000000000000000, type: 0}
   - {fileID: 15106, guid: 0000000000000000f000000000000000, type: 0}
   - {fileID: 10753, guid: 0000000000000000f000000000000000, type: 0}
   - {fileID: 10770, guid: 0000000000000000f000000000000000, type: 0}
+  - {fileID: 4800000, guid: 6e4ae4064600d784cac1e41a9e6f2e59, type: 3}
+  - {fileID: 4800000, guid: 81d02e8644315b742b154842a3a2f98c, type: 3}
+  - {fileID: 4800000, guid: c4edd00ff2db5b24391a4fcb1762e459, type: 3}
   - {fileID: 4800000, guid: de70c37beef471f4eb6b3dbca2114314, type: 3}
   - {fileID: 4800000, guid: f6a6beaad09694340bcb7be1e9c71504, type: 3}
   - {fileID: 4800000, guid: 8c81f504833ce9b41af9c6e211202d22, type: 3}
@@ -48,6 +50,7 @@ GraphicsSettings:
   - {fileID: 4800000, guid: 9ada9eb82b0333946a26e7f2b27af3fb, type: 3}
   - {fileID: 4800000, guid: 7c8772de142e475478e09549f21f4fb6, type: 3}
   - {fileID: 4800000, guid: b3b9365307b5eae4eb86a84bff33c7e2, type: 3}
+  - {fileID: 4800000, guid: 7652ee92d7754e04a017ca4b834fd8db, type: 3}
   - {fileID: 4800000, guid: 256050ef2d278f64b844c7645926cd89, type: 3}
   - {fileID: 4800000, guid: afd953bb38e4be24991d9c241cc731e5, type: 3}
   - {fileID: 4800000, guid: 5cebfa2a4be14c4419bd634d3e92de03, type: 3}
@@ -80,6 +83,8 @@ GraphicsSettings:
   - {fileID: 4800000, guid: fe5c3b96865209146b00554ef7933bd1, type: 3}
   - {fileID: 4800000, guid: 4ccf42ab932915a41b0118fae470d5f6, type: 3}
   - {fileID: 4800000, guid: 9eb83519af6660f4b86cd0bc42aea359, type: 3}
+  - {fileID: 4800000, guid: 9920815021229884da337a038dde0fa6, type: 3}
+  - {fileID: 4800000, guid: dc29cda65a4c441e9a4a869ccc5f2857, type: 3}
   - {fileID: 4800000, guid: c0c9608f6b49d5f489986b2b1386bdb2, type: 3}
   - {fileID: 4800000, guid: 7858ee4d86f5ffa49b675d2c4162b7c0, type: 3}
   - {fileID: 4800000, guid: 40fab851fcc7fb3448b961301c815bef, type: 3}

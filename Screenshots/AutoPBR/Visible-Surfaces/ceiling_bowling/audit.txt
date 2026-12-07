@@ -1,0 +1,5 @@
+natural-original ab_ceilingammu count=1 bounds=(-1184.691, 19.661, 664.745) camera=(-1183.000, 18.200, 653.000) rotation=(-0.02016, -0.38179, -0.00833, 0.92399) normal=ab_ceilingammu_n@DXT1 mask=
+natural-auto ab_ceilingammu count=1 bounds=(-1184.691, 19.661, 664.745) camera=(-1183.000, 18.200, 653.000) rotation=(-0.02016, -0.38179, -0.00833, 0.92399) normal=E20F8808466B3ABE_normal_oth.dds mask=12DAD4D80355805E_chR_rough.dds (HDRP mask)
+side-original ab_ceilingammu count=1 bounds=(-1184.691, 19.661, 664.745) camera=(-1183.000, 18.200, 653.000) rotation=(-0.02016, -0.38179, -0.00833, 0.92399) normal=ab_ceilingammu_n@DXT1 mask=
+side-auto ab_ceilingammu count=1 bounds=(-1184.691, 19.661, 664.745) camera=(-1183.000, 18.200, 653.000) rotation=(-0.02016, -0.38179, -0.00833, 0.92399) normal=E20F8808466B3ABE_normal_oth.dds mask=12DAD4D80355805E_chR_rough.dds (HDRP mask)
+locator ab_ceilingammu count=1 bounds=(-1184.691, 19.661, 664.745) camera=(-1183.000, 18.200, 653.000) rotation=(-0.02016, -0.38179, -0.00833, 0.92399) normal=ab_ceilingammu_n@DXT1 mask=

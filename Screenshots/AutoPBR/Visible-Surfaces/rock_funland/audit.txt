@@ -1,0 +1,5 @@
+natural-original coast_rock2 count=6 bounds=(-1242.835, 7.296, 686.210) camera=(-1232.800, 10.500, 687.000) rotation=(0.10433, -0.72617, 0.11307, 0.67009) normal=pack:/bxw_coastalrock_b.dds@DXT1 mask=
+natural-auto coast_rock2 count=6 bounds=(-1242.835, 7.296, 686.210) camera=(-1232.800, 10.500, 687.000) rotation=(0.10433, -0.72617, 0.11307, 0.67009) normal=228991215B6B53B2_normal_oth.dds mask=9485E2D505376945_chG_rough.dds (HDRP mask)
+side-original coast_rock2 count=6 bounds=(-1242.835, 7.296, 686.210) camera=(-1232.800, 10.500, 687.000) rotation=(0.10433, -0.72617, 0.11307, 0.67009) normal=pack:/bxw_coastalrock_b.dds@DXT1 mask=
+side-auto coast_rock2 count=6 bounds=(-1242.835, 7.296, 686.210) camera=(-1232.800, 10.500, 687.000) rotation=(0.10433, -0.72617, 0.11307, 0.67009) normal=228991215B6B53B2_normal_oth.dds mask=9485E2D505376945_chG_rough.dds (HDRP mask)
+locator coast_rock2 count=6 bounds=(-1242.835, 7.296, 686.210) camera=(-1232.800, 10.500, 687.000) rotation=(0.10433, -0.72617, 0.11307, 0.67009) normal=pack:/bxw_coastalrock_b.dds@DXT1 mask=

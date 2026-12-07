@@ -1,0 +1,11 @@
+Funland target bm_metal_black; map bounds center=(-1041.5960, 18.1319, 580.6190)
+street-original position=(-1037.87500, 16.77074, 566.04770) rotation=(-0.05708, -0.21352, -0.01250, 0.97519) rtas=4226
+stage=0 smoothness=constant 0.000 mask= normal=
+street-author position=(-1037.87500, 16.77074, 566.04770) rotation=(-0.05708, -0.21352, -0.01250, 0.97519) rtas=4226
+stage=1 smoothness=0.580..0.733; mean=0.633 mask=549F3F15B4080539_chR_rough.dds (HDRP mask) normal=7E82E562384C866A_normal_oth.dds
+specimen-original position=(-1037.87500, 16.77074, 566.04770) rotation=(-0.05708, -0.21352, -0.01250, 0.97519) rtas=4226
+stage=2 smoothness=constant 0.000 mask= normal=
+specimen-author position=(-1037.87500, 16.77074, 566.04770) rotation=(-0.05708, -0.21352, -0.01250, 0.97519) rtas=4226
+stage=3 smoothness=0.580..0.733; mean=0.633 mask=549F3F15B4080539_chR_rough.dds (HDRP mask) normal=7E82E562384C866A_normal_oth.dds
+specimen-restored position=(-1037.87500, 16.77074, 566.04770) rotation=(-0.05708, -0.21352, -0.01250, 0.97519) rtas=4226
+stage=4 smoothness=constant 0.000 mask= normal=
