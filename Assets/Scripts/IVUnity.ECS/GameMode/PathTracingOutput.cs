@@ -27,6 +27,13 @@ namespace IVUnity.ECS.GameMode
         private Vector2Int outputSize;
         private int percent;
         private bool useFsr;
+        private PathTracingDlss dlss;
+        private DlssSuperResolution dlssQuality;
+        internal Vector2Int OutputSize => destination != null
+            ? new Vector2Int(destination.width, destination.height)
+            : new Vector2Int(Screen.width, Screen.height);
+        internal bool DlssFailed => dlss?.Failed == true;
+        internal bool PresentsToScreen => destination == null && screenCamera.isActiveAndEnabled;
 
         public PathTracingOutput(Camera camera)
         {
@@ -48,8 +55,10 @@ namespace IVUnity.ECS.GameMode
             RenderPipelineManager.endContextRendering += Present;
         }
 
-        public void Update(int renderPercent, bool fsr)
+        public void Update(int renderPercent, bool fsr, DlssSuperResolution quality)
         {
+            dlssQuality = quality;
+            if (quality != DlssSuperResolution.Off) dlss ??= new PathTracingDlss(camera);
             percent = renderPercent;
             useFsr = fsr;
             Update();
@@ -58,11 +67,14 @@ namespace IVUnity.ECS.GameMode
         public void Update()
         {
             if (camera.targetTexture != source) destination = camera.targetTexture;
-            outputSize = destination != null
-                ? new Vector2Int(destination.width, destination.height)
-                : new Vector2Int(Screen.width, Screen.height);
+            outputSize = OutputSize;
             int width = Mathf.Max(1, Mathf.RoundToInt(outputSize.x * percent / 100f));
             int height = Mathf.Max(1, Mathf.RoundToInt(outputSize.y * percent / 100f));
+            if (dlss != null && dlss.Configure(outputSize, dlssQuality, out var input))
+            {
+                width = input.x;
+                height = input.y;
+            }
             if (source == null || source.width != width || source.height != height)
             {
                 if (source != null) UnityEngine.Object.Destroy(source);
@@ -105,11 +117,11 @@ namespace IVUnity.ECS.GameMode
         private void Present(ScriptableRenderContext _, List<Camera> cameras)
         {
             if (destination == null || source == null || !source.IsCreated() || !cameras.Contains(camera)) return;
-            var cmd = CommandBufferPool.Get("Path tracing FSR");
+            var cmd = CommandBufferPool.Get("Path tracing texture output");
             var frame = Filter(cmd);
+            cmd.Blit(frame, destination);
             Graphics.ExecuteCommandBuffer(cmd);
             CommandBufferPool.Release(cmd);
-            Graphics.Blit(frame, destination);
         }
 
         private void PresentToScreen(ScriptableRenderContext context, HDCamera presenter)
@@ -126,6 +138,7 @@ namespace IVUnity.ECS.GameMode
 
         private RenderTexture Filter(CommandBuffer cmd)
         {
+            if (dlss?.Upscale(cmd, source) is RenderTexture reconstructed) return reconstructed;
             if (useFsr)
             {
                 Dispatch(cmd, prepareKernel, source, prepared);
@@ -147,6 +160,7 @@ namespace IVUnity.ECS.GameMode
 
         public void Dispose()
         {
+            dlss?.Unregister();
             RenderPipelineManager.endContextRendering -= Present;
             if (screenCameraData != null) screenCameraData.customRender -= PresentToScreen;
             if (screenCamera != null)

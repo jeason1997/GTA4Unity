@@ -129,7 +129,7 @@
     },
     "com.unity.mathematics": {
       "version": "1.3.3",
-      "depth": 2,
+      "depth": 1,
       "source": "registry",
       "dependencies": {},
       "url": "https://packages.unity.com"
@@ -338,6 +338,22 @@
       },
       "url": "https://packages.unity.com"
     },
+    "top.kuanmi.unityrhi": {
+      "version": "https://github.com/Kuan-Mi/UnityDLSSNR.git?path=/Packages/top.kuanmi.unityrhi#a090b4c7604cadb2ebbb78c1e942886aa6ea1e8d",
+      "depth": 0,
+      "source": "git",
+      "dependencies": {
+        "com.unity.mathematics": "1.2.6",
+        "top.kuanmi.unityrhi.native": "1.0.3"
+      },
+      "hash": "a090b4c7604cadb2ebbb78c1e942886aa6ea1e8d"
+    },
+    "top.kuanmi.unityrhi.native": {
+      "version": "file:top.kuanmi.unityrhi.native",
+      "depth": 0,
+      "source": "embedded",
+      "dependencies": {}
+    },
     "com.unity.modules.accessibility": {
       "version": "1.0.0",
       "depth": 0,
@@ -418,6 +434,12 @@
       "dependencies": {}
     },
     "com.unity.modules.jsonserialize": {
+      "version": "1.0.0",
+      "depth": 0,
+      "source": "builtin",
+      "dependencies": {}
+    },
+    "com.unity.modules.nvidia": {
       "version": "1.0.0",
       "depth": 0,
       "source": "builtin",

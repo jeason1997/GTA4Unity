@@ -1,0 +1,50 @@
+#pragma kernel CopyInputs2D
+#pragma kernel CopyInputsDepthArray DEPTH_ARRAY
+#pragma kernel CopyInputsMotionArray MOTION_ARRAY
+#pragma kernel CopyInputsArrays DEPTH_ARRAY MOTION_ARRAY
+
+#if defined(DEPTH_ARRAY)
+Texture2DArray<float> _FrameGenerationCameraDepth;
+#else
+Texture2D<float> _FrameGenerationCameraDepth;
+#endif
+
+#if defined(MOTION_ARRAY)
+Texture2DArray<float2> _FrameGenerationCameraMotion;
+#else
+Texture2D<float2> _FrameGenerationCameraMotion;
+#endif
+
+RWTexture2D<float> _FrameGenerationDepth;
+RWTexture2D<float2> _FrameGenerationMotion;
+float4 _FrameGenerationSize;
+
+void CopyInputs(uint2 pixel)
+{
+    if (any(pixel >= (uint2)_FrameGenerationSize.xy)) return;
+
+    // HDRP can store a mono view in slice zero of its XR-compatible buffers.
+#if defined(DEPTH_ARRAY)
+    _FrameGenerationDepth[pixel] = _FrameGenerationCameraDepth.Load(int4(pixel, 0, 0));
+#else
+    _FrameGenerationDepth[pixel] = _FrameGenerationCameraDepth.Load(int3(pixel, 0));
+#endif
+
+#if defined(MOTION_ARRAY)
+    _FrameGenerationMotion[pixel] = _FrameGenerationCameraMotion.Load(int4(pixel, 0, 0));
+#else
+    _FrameGenerationMotion[pixel] = _FrameGenerationCameraMotion.Load(int3(pixel, 0));
+#endif
+}
+
+[numthreads(8, 8, 1)]
+void CopyInputs2D(uint3 thread : SV_DispatchThreadID) { CopyInputs(thread.xy); }
+
+[numthreads(8, 8, 1)]
+void CopyInputsDepthArray(uint3 thread : SV_DispatchThreadID) { CopyInputs(thread.xy); }
+
+[numthreads(8, 8, 1)]
+void CopyInputsMotionArray(uint3 thread : SV_DispatchThreadID) { CopyInputs(thread.xy); }
+
+[numthreads(8, 8, 1)]
+void CopyInputsArrays(uint3 thread : SV_DispatchThreadID) { CopyInputs(thread.xy); }

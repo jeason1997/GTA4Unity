@@ -1,5 +1,6 @@
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -10,6 +11,7 @@ namespace IVUnity.ECS.GameMode
     internal sealed class PcLighting : IDisposable
     {
         private const string QualityName = "PC DXR";
+        private static readonly List<string> DlssUpscalers = new() { "DLSS" };
         private readonly RenderPipelineAsset previousPipeline;
         private readonly HDRenderPipelineAsset pipeline;
         private readonly StreamedMapRayTracing geometry;
@@ -30,7 +32,17 @@ namespace IVUnity.ECS.GameMode
         private readonly HDAdditionalCameraData cameraData;
         private readonly bool previousDynamicResolution;
         private readonly bool previousHdrpDynamicResolution;
+        private readonly bool previousAllowDlss;
+        private readonly List<string> previousUpscalers;
+        private enum DlssBackend { None, Hdrp, Direct }
+        private DlssBackend appliedDlssBackend;
+        private DlssSuperResolution appliedDlss;
+        private Vector2Int appliedDlssOutput;
         private PathTracingOutput pathOutput;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        private readonly PcFrameGeneration frameGeneration;
+#endif
+        private bool pathDlssFailed;
         private int appliedRenderPercent = -1;
         private bool appliedFsr;
         private readonly Light sun;
@@ -45,6 +57,49 @@ namespace IVUnity.ECS.GameMode
             SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D12 &&
             SystemInfo.supportsRayTracing && FindPipeline() != null;
 
+        private static PcLighting active;
+
+        internal static bool DlssAvailable => SupportedDlssModes().Length != 0;
+
+        internal static DlssSuperResolution[] SupportedDlssModes()
+        {
+            var backend = GetDlssBackend(GameSettings.ActiveLightingMode);
+            return active != null && backend != DlssBackend.None
+                ? DlssRenderScale.SupportedModes(active.DlssOutputSize, backend == DlssBackend.Direct)
+                : Array.Empty<DlssSuperResolution>();
+        }
+
+        private static DlssBackend GetDlssBackend(int mode)
+        {
+            if (active == null || GraphicsSettings.currentRenderPipeline is not HDRenderPipelineAsset)
+                return DlssBackend.None;
+            if (mode == GameSettings.RealtimeRayTracing && HDDynamicResolutionPlatformCapabilities.DLSSDetected)
+                return DlssBackend.Hdrp;
+            return (mode is GameSettings.RealtimeRayTracing or GameSettings.PathTracing) && active.DirectDlssSupported
+                ? DlssBackend.Direct : DlssBackend.None;
+        }
+
+        private bool DirectDlssSupported =>
+            !pathDlssFailed && PathTracingDlss.Supported && pathOutput?.DlssFailed != true;
+
+        internal static DlssSuperResolution EffectiveDlss(DisplayOptions display)
+        {
+            var backend = GetDlssBackend(GameSettings.ActiveLightingMode);
+            return active != null && backend != DlssBackend.None
+                ? DlssRenderScale.Resolve(active.DlssOutputSize, backend == DlssBackend.Direct, display.dlssSuperResolution)
+                : DlssSuperResolution.Off;
+        }
+
+        private Vector2Int DlssOutputSize => pathOutput?.OutputSize ??
+            new Vector2Int(camera.pixelWidth, camera.pixelHeight);
+
+        internal static bool TryGetDlssInput(DisplayOptions display, out Vector2Int input)
+        {
+            input = default;
+            return active != null && DlssRenderScale.TryGetInput(active.DlssOutputSize,
+                GetDlssBackend(GameSettings.ActiveLightingMode) == DlssBackend.Direct, EffectiveDlss(display), out input);
+        }
+
         private static HDRenderPipelineAsset FindPipeline()
         {
             int index = Array.IndexOf(QualitySettings.names, QualityName);
@@ -58,6 +113,7 @@ namespace IVUnity.ECS.GameMode
             this.camera = camera;
             pipeline = UnityEngine.Object.Instantiate(FindPipeline());
             var settings = pipeline.currentPlatformRenderPipelineSettings;
+            previousUpscalers = settings.dynamicResolutionSettings.advancedUpscalerNames;
             settings.lightLoopSettings.skyLightingOverrideLayerMask = 1 << 30;
             pipeline.currentPlatformRenderPipelineSettings = settings;
             sun = RenderSettings.sun;
@@ -80,6 +136,12 @@ namespace IVUnity.ECS.GameMode
             cameraData = camera.GetComponent<HDAdditionalCameraData>();
             previousDynamicResolution = camera.allowDynamicResolution;
             previousHdrpDynamicResolution = cameraData.allowDynamicResolution;
+            previousAllowDlss = cameraData.allowDeepLearningSuperSampling;
+            active = this;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            frameGeneration = new PcFrameGeneration(camera,
+                () => camera.targetTexture == null || pathOutput?.PresentsToScreen == true);
+#endif
             geometry.SetSky(sky, displayedSky);
             RenderPipelineManager.beginContextRendering += PrepareLensFlareOcclusion;
 #if UNITY_EDITOR
@@ -139,27 +201,38 @@ namespace IVUnity.ECS.GameMode
             if (Resolver.MaterialResolver.SetRemixAutoPbr(display.remixAutoPbr) &&
                 mode == GameSettings.PathTracing && RenderPipelineManager.currentPipeline is HDRenderPipeline renderer)
                 renderer.ResetPathTracing(HDCamera.GetOrCreate(camera));
-            int pathPercent = mode == GameSettings.PathTracing ? display.renderPercent : 100;
-            if (pathPercent < 100)
+            appliedDlssBackend = GetDlssBackend(mode);
+            var selectedDlss = appliedDlssBackend == DlssBackend.None ? DlssSuperResolution.Off
+                : DlssRenderScale.Resolve(DlssOutputSize, appliedDlssBackend == DlssBackend.Direct, display.dlssSuperResolution);
+            var directDlss = appliedDlssBackend == DlssBackend.Direct ? selectedDlss : DlssSuperResolution.Off;
+            bool useDirectDlss = directDlss != DlssSuperResolution.Off;
+            if (useDirectDlss || (mode == GameSettings.PathTracing && display.renderPercent < 100))
             {
                 pathOutput ??= new PathTracingOutput(camera);
-                pathOutput.Update(pathPercent, display.fsr && FSRUtils.IsSupported());
+                pathOutput.Update(display.renderPercent, display.fsr && FSRUtils.IsSupported(), directDlss);
             }
             else if (pathOutput != null)
             {
                 pathOutput.Dispose();
                 pathOutput = null;
             }
-            int renderPercent = mode == GameSettings.PathTracing ? 100 : display.renderPercent;
+            var dlss = appliedDlssBackend == DlssBackend.Hdrp ? selectedDlss : DlssSuperResolution.Off;
+            bool useDlss = dlss != DlssSuperResolution.Off;
+            appliedDlssOutput = DlssOutputSize;
+            int renderPercent = mode == GameSettings.PathTracing || useDirectDlss || useDlss ? 100 : display.renderPercent;
             bool useFsr = renderPercent < 100 && display.fsr && FSRUtils.IsSupported();
-            if (appliedRenderPercent == renderPercent && appliedFsr == useFsr) return;
+            if (appliedRenderPercent == renderPercent && appliedFsr == useFsr && appliedDlss == dlss) return;
+            appliedDlss = dlss;
             appliedRenderPercent = renderPercent;
             appliedFsr = useFsr;
             var settings = pipeline.currentPlatformRenderPipelineSettings;
             var dynamicResolution = settings.dynamicResolutionSettings;
-            dynamicResolution.enabled = renderPercent < 100;
+            dynamicResolution.enabled = useDlss || renderPercent < 100;
             dynamicResolution.dynResType = DynamicResolutionType.Software;
-            dynamicResolution.forceResolution = dynamicResolution.enabled;
+            dynamicResolution.forceResolution = !useDlss && dynamicResolution.enabled;
+            dynamicResolution.advancedUpscalerNames = useDlss ? DlssUpscalers : previousUpscalers;
+            dynamicResolution.DLSSUseOptimalSettings = true;
+            dynamicResolution.DLSSPerfQualitySetting = (uint)DlssRenderScale.NativeQuality(dlss);
             dynamicResolution.forcedPercentage = renderPercent;
             dynamicResolution.upsampleFilter = useFsr ? DynamicResUpscaleFilter.EdgeAdaptiveScalingUpres :
                 DynamicResUpscaleFilter.CatmullRom;
@@ -167,9 +240,19 @@ namespace IVUnity.ECS.GameMode
             pipeline.currentPlatformRenderPipelineSettings = settings;
             camera.allowDynamicResolution = dynamicResolution.enabled;
             cameraData.allowDynamicResolution = dynamicResolution.enabled;
+            cameraData.allowDeepLearningSuperSampling = useDlss;
         }
 
-        public void UpdateOutput() => pathOutput?.Update();
+        public void UpdateOutput()
+        {
+            pathDlssFailed |= pathOutput?.DlssFailed == true;
+            int mode = GameSettings.ActiveLightingMode;
+            if (GetDlssBackend(mode) != appliedDlssBackend ||
+                (GameSettings.Current.dlssSuperResolution != DlssSuperResolution.Off &&
+                 appliedDlssOutput != DlssOutputSize))
+                Apply(mode, GameSettings.Current);
+            pathOutput?.Update();
+        }
 
         public void UpdateEnvironment(MapEnvironment environment)
         {
@@ -277,14 +360,22 @@ namespace IVUnity.ECS.GameMode
 
         public void Dispose()
         {
+            if (active == this) active = null;
             RenderPipelineManager.beginContextRendering -= PrepareLensFlareOcclusion;
 #if UNITY_EDITOR
             RenderPipelineManager.endContextRendering -= PreserveSharedEditorTextures;
 #endif
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            frameGeneration.Unregister();
+#endif
             pathOutput?.Dispose();
             geometry.Dispose();
             if (camera != null) camera.allowDynamicResolution = previousDynamicResolution;
-            if (cameraData != null) cameraData.allowDynamicResolution = previousHdrpDynamicResolution;
+            if (cameraData != null)
+            {
+                cameraData.allowDynamicResolution = previousHdrpDynamicResolution;
+                cameraData.allowDeepLearningSuperSampling = previousAllowDlss;
+            }
             if (QualitySettings.renderPipeline == pipeline) QualitySettings.renderPipeline = previousPipeline;
             UnityEngine.Object.Destroy(pipeline);
             if (sun != null)

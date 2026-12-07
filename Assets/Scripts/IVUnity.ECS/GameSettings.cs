@@ -5,6 +5,7 @@ using UnityEngine.Rendering.Universal;
 namespace IVUnity.ECS
 {
     public enum EdgeSmoothing { Off, FXAA, SMAA, MSAA2, MSAA4, SMAAWithMSAA4 }
+    public enum DlssSuperResolution { Off, Quality, Balanced, Performance, UltraPerformance, Dlaa }
     public enum MapWeather { Clear, Cloudy, Foggy, ExtraSunny, PartlyCloudy, Rain }
 
     [Serializable]
@@ -20,6 +21,20 @@ namespace IVUnity.ECS
         public int windowWidth = 1920;
         public int renderPercent = 100;
         public bool fsr = true;
+        public DlssSuperResolution dlssSuperResolution;
+        public bool dlssFrameGeneration; // Legacy on/off saves.
+        public int dlssFrameGenerationMultiplier;
+        public bool showFps;
+
+        internal int FrameGenerationMultiplier
+        {
+            get => dlssFrameGenerationMultiplier > 0 ? dlssFrameGenerationMultiplier : dlssFrameGeneration ? 2 : 1;
+            set
+            {
+                dlssFrameGenerationMultiplier = value;
+                dlssFrameGeneration = value > 1;
+            }
+        }
         public int shadows = 2;
         public int lightingMode = -1;
         public bool bakedLighting;
@@ -54,6 +69,9 @@ namespace IVUnity.ECS
         {
             windowWidth = Mathf.Clamp(windowWidth, 640, 7680);
             renderPercent = renderPercent > LastScaledPercent ? 100 : Mathf.Max(renderPercent, MinRenderPercent);
+            if (!Enum.IsDefined(typeof(DlssSuperResolution), dlssSuperResolution))
+                dlssSuperResolution = DlssSuperResolution.Off;
+            dlssFrameGenerationMultiplier = Mathf.Clamp(dlssFrameGenerationMultiplier, 0, 6);
             shadows = Mathf.Clamp(shadows, 0, 2);
             if (lightingMode < 0) lightingMode = bakedLighting ? 1 : 0;
             lightingMode = Mathf.Clamp(lightingMode, 0, GameSettings.HdrpBakedLighting);

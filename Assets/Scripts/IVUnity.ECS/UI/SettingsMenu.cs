@@ -14,7 +14,11 @@ namespace IVUnity.ECS.UI
         private readonly List<Action> refreshRows = new List<Action>();
         private VisualElement safe, backdrop, card, displayRows, worldRows;
         private Button openButton;
-        private Label pixels, collisionState;
+        private Label pixels, collisionState, fpsLabel;
+        private double fpsSampleStart = -1;
+        private int fpsRenderedFrames;
+        private ulong fpsInitialPresents;
+        private bool fpsTracksPresents;
         private ECSWorldBootstrap bootstrap;
         private bool open, cursorWasVisible;
         private CursorLockMode previousLock;
@@ -24,6 +28,10 @@ namespace IVUnity.ECS.UI
         private Vector2Int previousScreenSize;
         private float previousDpi;
         private IVisualElementScheduledItem saveAfterInput;
+        private bool dlssAvailableAtRefresh;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        private int frameGenerationLimitAtRefresh;
+#endif
 
         public static bool BlocksGameplay => active != null && (active.open || Time.frameCount == active.closedFrame);
 
@@ -46,6 +54,7 @@ namespace IVUnity.ECS.UI
             worldRows = safe.Q("world-choices");
             pixels = safe.Q<Label>("settings-pixels");
             collisionState = safe.Q<Label>("settings-collision-state");
+            fpsLabel = safe.Q<Label>("settings-fps");
             bootstrap = FindFirstObjectByType<ECSWorldBootstrap>();
             openButton.clicked += () => SetOpen(true);
             safe.Q<Button>("settings-close").clicked += () => SetOpen(false);
@@ -61,6 +70,38 @@ namespace IVUnity.ECS.UI
 
         private static DisplayOptions Options => GameSettings.Current;
 
+        private static bool DlssAvailable
+        {
+            get
+            {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+                return GameMode.PcLighting.DlssAvailable;
+#else
+                return false;
+#endif
+            }
+        }
+
+        private static bool UsingDlss => DlssAvailable && Options.dlssSuperResolution != DlssSuperResolution.Off;
+
+        private static int[] DlssTiers()
+        {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            return Array.ConvertAll(GameMode.PcLighting.SupportedDlssModes(), mode => (int)mode);
+#else
+            return Array.Empty<int>();
+#endif
+        }
+
+        private static int SelectedDlssTier()
+        {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            return (int)GameMode.PcLighting.EffectiveDlss(Options);
+#else
+            return 0;
+#endif
+        }
+
         private void AddChoices()
         {
             if (GameSettings.Profile.windowed && !Application.isEditor)
@@ -68,15 +109,61 @@ namespace IVUnity.ECS.UI
                     v => Options.windowWidth = v, v => v + " × " + Mathf.RoundToInt(v * 9f / 16f));
             // The final position is native; intermediate values above 95% produce the same image in URP.
             const int nativeStop = DisplayOptions.LastScaledPercent + 1;
-            Range(displayRows, "渲染比例", DisplayOptions.MinRenderPercent, nativeStop,
-                () => Mathf.Min(Options.renderPercent, nativeStop), v => Options.renderPercent = v == nativeStop ? 100 : v,
+            var renderScale = Range(displayRows, "渲染比例", DisplayOptions.MinRenderPercent, nativeStop,
+                () => Mathf.Min(Options.renderPercent, nativeStop),
+                v => Options.renderPercent = v == nativeStop ? 100 : v,
                 v => (v == nativeStop ? 100 : v) + "%");
+            renderScale.name = "settings-render-scale";
+            var dlssTier = Choice(displayRows, "DLSS 档位", Array.Empty<int>(), SelectedDlssTier,
+                v => Options.dlssSuperResolution = (DlssSuperResolution)v,
+                v => (DlssSuperResolution)v switch
+                {
+                    DlssSuperResolution.Quality => "质量",
+                    DlssSuperResolution.Balanced => "平衡",
+                    DlssSuperResolution.Performance => "性能",
+                    DlssSuperResolution.UltraPerformance => "超高性能",
+                    DlssSuperResolution.Dlaa => "DLAA（原生）",
+                    _ => ""
+                },
+                availableValues: DlssTiers);
+            dlssTier.name = "settings-dlss-tier";
+            refreshRows.Add(() =>
+            {
+                renderScale.style.display = UsingDlss ? DisplayStyle.None : DisplayStyle.Flex;
+                dlssTier.style.display = UsingDlss ? DisplayStyle.Flex : DisplayStyle.None;
+            });
             bool supportsFsr = FSRUtils.IsSupported();
-            Choice(displayRows, "放大方式", new[]{0,1}, () => Options.fsr ? 1 : 0, v => Options.fsr = v == 1,
-                v => Options.renderPercent == 100 ? "原生分辨率" : v == 1 && supportsFsr ? "FSR 1.0" :
-                    GameSettings.ActiveLightingMode == GameSettings.RealtimeRayTracing
-                        ? "Catmull–Rom" : "双线性",
-                () => Options.renderPercent < 100 && supportsFsr);
+            int[] spatialOptions = supportsFsr ? new[] { 0, 1 } : new[] { 0 };
+            int[] dlssOptions = supportsFsr ? new[] { 0, 1, 2 } : new[] { 0, 2 };
+            int SelectedUpscaler() => UsingDlss ? 2 : Options.fsr && supportsFsr ? 1 : 0;
+            var upscaling = Choice(displayRows, "放大方式", spatialOptions, SelectedUpscaler,
+                v =>
+                {
+                    Options.dlssSuperResolution = v == 2 ? DlssSuperResolution.Quality : DlssSuperResolution.Off;
+                    if (v < 2) Options.fsr = v == 1;
+                },
+                v => v switch
+                {
+                    1 => "FSR 1.0",
+                    2 => "DLSS",
+                    _ => "关闭"
+                },
+                availableValues: () => DlssAvailable ? dlssOptions : spatialOptions);
+            upscaling.name = "settings-upscaling";
+            refreshRows.Add(() => upscaling.style.display =
+                supportsFsr || DlssAvailable ? DisplayStyle.Flex : DisplayStyle.None);
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            int[] multipliers = { 1, 2, 3, 4, 5, 6 };
+            var frameGeneration = Choice(displayRows, "DLSS 帧生成", multipliers,
+                () => Mathf.Clamp(Options.FrameGenerationMultiplier, 1, GameMode.PcFrameGeneration.MaximumMultiplier),
+                v => Options.FrameGenerationMultiplier = v, v => v == 1 ? "关闭" : $"{v}×",
+                availableValues: () => Array.FindAll(multipliers, v => v <= GameMode.PcFrameGeneration.MaximumMultiplier));
+            frameGeneration.name = "settings-dlss-frame-generation";
+            refreshRows.Add(() => frameGeneration.style.display =
+                GameMode.PcFrameGeneration.MaximumMultiplier > 1 ? DisplayStyle.Flex : DisplayStyle.None);
+#endif
+            Choice(displayRows, "FPS 显示", new[] { 0, 1 }, () => Options.showFps ? 1 : 0,
+                v => Options.showFps = v == 1, OnOff).name = "settings-show-fps";
             var shadows = new[]{"关闭","标准","高"};
             int[] lightingModes = { 0, 1, 2, GameSettings.HdrpBakedLighting };
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
@@ -222,7 +309,7 @@ namespace IVUnity.ECS.UI
         }
 
         private VisualElement Choice(VisualElement parent, string caption, int[] values, Func<int> read, Action<int> write,
-            Func<int,string> format, Func<bool> enabled = null)
+            Func<int,string> format, Func<bool> enabled = null, Func<int[]> availableValues = null)
         {
             var row = new VisualElement();
             row.AddToClassList("settings-row");
@@ -233,8 +320,10 @@ namespace IVUnity.ECS.UI
             row.Add(stepper);
             void Step(int direction)
             {
-                int index = Array.IndexOf(values, read());
-                write(values[(index + direction + values.Length) % values.Length]);
+                var choices = availableValues?.Invoke() ?? values;
+                if (choices.Length == 0) return;
+                int index = Array.IndexOf(choices, read());
+                write(choices[(index + direction + choices.Length) % choices.Length]);
                 GameSettings.Save();
             }
             stepper.Add(new Button(() => Step(-1)) { text = "‹", tooltip = caption + " −" });
@@ -278,7 +367,17 @@ namespace IVUnity.ECS.UI
 
         private void Refresh()
         {
+            dlssAvailableAtRefresh = DlssAvailable;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            frameGenerationLimitAtRefresh = GameMode.PcFrameGeneration.MaximumMultiplier;
+#endif
             foreach (var update in refreshRows) update();
+            fpsLabel.style.display = Options.showFps ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!Options.showFps)
+            {
+                fpsSampleStart = -1;
+                fpsLabel.text = "";
+            }
             UpdateStatus();
         }
 
@@ -286,29 +385,75 @@ namespace IVUnity.ECS.UI
         {
             float scale = Options.renderPercent / 100f;
             string dimensions = $"场景 {Mathf.FloorToInt(Screen.width * scale)} × {Mathf.FloorToInt(Screen.height * scale)}   →   屏幕 {Screen.width} × {Screen.height}";
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            if (UsingDlss && GameMode.PcLighting.TryGetDlssInput(Options, out var input))
+                dimensions = $"DLSS {input.x} × {input.y} → 屏幕 {Screen.width} × {Screen.height}";
+#endif
             if (pixels.text != dimensions) pixels.text = dimensions;
             string status = bootstrap != null && bootstrap.CollisionLoading ? "正在加载附近的碰撞网格…" : "";
             if (collisionState.text != status) collisionState.text = status;
         }
 
+        private void UpdateFps()
+        {
+            if (!Options.showFps) return;
+
+            double now = Time.realtimeSinceStartupAsDouble;
+            ulong presented = 0;
+            bool tracksPresents = false;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            tracksPresents = GameMode.PcFrameGeneration.TryGetPresentedFrames(out presented);
+#endif
+            if (fpsSampleStart < 0 || tracksPresents != fpsTracksPresents || presented < fpsInitialPresents)
+            {
+                fpsSampleStart = now;
+                fpsRenderedFrames = 0;
+                fpsInitialPresents = presented;
+                fpsTracksPresents = tracksPresents;
+                return;
+            }
+
+            fpsRenderedFrames++;
+            double elapsed = now - fpsSampleStart;
+            if (elapsed < 0.5) return;
+            int renderedFps = Mathf.RoundToInt((float)(fpsRenderedFrames / elapsed));
+            int presentedFps = Mathf.RoundToInt((float)((presented - fpsInitialPresents) / elapsed));
+            fpsLabel.text = tracksPresents
+                ? $"渲染 {renderedFps} FPS · 呈现 {presentedFps} FPS"
+                : $"{renderedFps} FPS";
+            fpsSampleStart = now;
+            fpsRenderedFrames = 0;
+            fpsInitialPresents = presented;
+        }
+
         private void Update()
         {
             if (safe?.panel == null) return;
+            UpdateFps();
             var area = Screen.safeArea;
             var panelSize = safe.parent.contentRect.size;
             var screenSize = new Vector2Int(Screen.width, Screen.height);
+            bool screenSizeChanged = screenSize != previousScreenSize;
             float dpi = Screen.dpi;
-            if (panelSize != previousPanelSize || area != previousSafeArea || screenSize != previousScreenSize || dpi != previousDpi)
+            if (panelSize != previousPanelSize || area != previousSafeArea || screenSizeChanged || dpi != previousDpi)
             {
                 previousPanelSize = panelSize;
                 previousSafeArea = area;
                 previousScreenSize = screenSize;
                 previousDpi = dpi;
                 LayoutControls(area, screenSize, panelSize, dpi);
+                if (open && screenSizeChanged && UsingDlss) Refresh();
             }
             if (Input.GetKeyDown(KeyCode.F1)) SetOpen(!open);
             else if (open && Input.GetKeyDown(KeyCode.Escape)) SetOpen(false);
-            if (open && Time.frameCount % 15 == 0) UpdateStatus();
+            if (open && Time.frameCount % 15 == 0)
+            {
+                if (dlssAvailableAtRefresh != DlssAvailable) Refresh();
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+                if (frameGenerationLimitAtRefresh != GameMode.PcFrameGeneration.MaximumMultiplier) Refresh();
+#endif
+                UpdateStatus();
+            }
         }
 
         private void LayoutControls(Rect area, Vector2Int screen, Vector2 panelSize, float dpi)

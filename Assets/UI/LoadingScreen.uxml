@@ -11,6 +11,7 @@
     <ui:VisualElement name="settings-layer" picking-mode="Ignore">
         <ui:VisualElement name="settings-backdrop" />
         <ui:VisualElement name="settings-safe" picking-mode="Ignore">
+            <ui:Label name="settings-fps" picking-mode="Ignore" />
             <ui:Button name="settings-open" text="设置" />
             <ui:VisualElement name="settings-card">
                 <ui:VisualElement class="settings-header">

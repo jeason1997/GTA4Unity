@@ -27,6 +27,14 @@
     background-color: rgba(20, 24, 28, 0.93);
     border-width: 1px; border-color: rgba(255,255,255,0.32);
 }
+#settings-fps {
+    display: none;
+    position: absolute; top: 10px; left: 12px;
+    margin: 0; padding: 5px 8px;
+    border-radius: 5px;
+    font-size: 13px;
+    background-color: rgba(20, 24, 28, 0.85);
+}
 #settings-backdrop {
     display: none;
     background-color: rgba(8, 11, 13, 0.49);
