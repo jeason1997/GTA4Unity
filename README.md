@@ -16,6 +16,18 @@ All targets use the same distance-based collision loader. Turning on free-camera
 
 After importing a map, run **Tools → GTA IV → Bake Map Lighting** in the Unity editor before building. The baker uses the scene's directional light and stores 256 m tiles under `Assets/Resources/GTAIVLighting`. The player streams up to nine tiles around the camera. Solar shadows and bounce fade out if the light rotates away from its baked direction.
 
+### External resource setup
+
+In Unity Editor, open **Tools → GTA IV → External Resources** to see which packs are present. The window also opens once per editor session when a pack is missing. Select the GTA IV installation folder to build the map pack, or download and unpack AutoPBR directly from the author's GitHub repository.
+
+At runtime a missing map stops startup with an error. AutoPBR is optional and the original materials load when the pack is missing.
+
+### Windows HDRP AutoPBR
+
+The Windows HDRP lighting modes can use the author's [GTAIV-AutoPBR](https://github.com/xoxor4d/gta4-rtx-autopbr-mod) normal and roughness maps. The unpacked pack lives in `Assets/StreamingAssets/z_gta4rtx_autopbr`, alongside `Assets/StreamingAssets/GTAIVMap`. The folder needs `mod.usda`, `associations.json`, and `assets`. The optional `GTA4UNITY_AUTOPBR` environment variable overrides this lookup.
+
+In a Windows HDRP lighting mode, use **F1 → HDRP 地图材质** to switch between the original and AutoPBR materials. Map materials with matching catalog entries load the published textures at runtime. Existing road puddle masks take priority where active.
+
 ## Community
 
 Join the Discord server: https://discord.gg/AArdEqjuY

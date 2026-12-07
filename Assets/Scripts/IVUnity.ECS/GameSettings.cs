@@ -23,6 +23,7 @@ namespace IVUnity.ECS
         public int shadows = 2;
         public int lightingMode = -1;
         public bool bakedLighting;
+        public bool remixAutoPbr;
         public MapWeather weather;
         public int rainIntensity = 60;
         public int roadWetness = 100;

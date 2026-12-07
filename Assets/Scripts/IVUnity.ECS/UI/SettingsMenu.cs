@@ -93,6 +93,12 @@ namespace IVUnity.ECS.UI
                     2 => FunlandLightingBindings.Available ? "光追烘焙版" : "光追烘焙版（缺少数据）",
                     _ => "实时太阳光"
                 }) + (GameSettings.LightingRestartRequired ? "（重启后生效）" : "")).name = "settings-lighting-mode";
+            if (GameSettings.HardwareLightingPlatform)
+                Choice(displayRows, "HDRP 地图材质", new[] { 0, 1 },
+                    () => Options.remixAutoPbr ? 1 : 0, v => Options.remixAutoPbr = v == 1,
+                    v => v == 0 ? "原有材质" : Resolver.MaterialResolver.HasRemixAutoPbr ? "AutoPBR" : "AutoPBR（缺少贴图包）",
+                    () => GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode) &&
+                        Resolver.MaterialResolver.HasRemixAutoPbr).name = "settings-remix-auto-pbr";
             var weather = new[] { "晴朗", "多云", "雾天", "晴空", "晴间多云", "雨天" };
             bool EnvironmentEnabled() => GameSettings.SupportsEnvironmentSettings(GameSettings.ActiveLightingMode);
             Choice(worldRows, "天气", new[] { 3, 0, 4, 1, 2, 5 }, () => (int)Options.weather,

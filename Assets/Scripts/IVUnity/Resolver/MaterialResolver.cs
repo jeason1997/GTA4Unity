@@ -28,6 +28,7 @@ namespace IVUnity.Resolver
         private static bool realtimeRayTracing;
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
         private static readonly Dictionary<Material, float> pavementMaterials = new();
+        private static RemixAutoPbr remixAutoPbr;
         private static float roadWetness;
         private static float roadPuddles;
         private static float roadNormalStrength;
@@ -38,6 +39,22 @@ namespace IVUnity.Resolver
         private static readonly Dictionary<Texture2D, RenderTexture> maskedEmission = new();
         private static readonly Dictionary<Material, Texture2D> alphaEmitters = new();
 #endif
+        public static bool HasRemixAutoPbr =>
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            UsesHardwareMaterials && (remixAutoPbr ??= new RemixAutoPbr()).Available;
+#else
+            false;
+#endif
+
+        public static bool SetRemixAutoPbr(bool enabled)
+        {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            return HasRemixAutoPbr && remixAutoPbr.SetEnabled(enabled, pavementMaterials, roadPuddles);
+#else
+            return false;
+#endif
+        }
+
         public static void SetWetSurfaces(float wetness, float puddles, float normalStrength, float smoothness)
         {
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
@@ -48,7 +65,11 @@ namespace IVUnity.Resolver
             roadNormalStrength = normalStrength;
             roadSmoothness = smoothness;
             foreach (var entry in pavementMaterials)
-                if (entry.Key != null) ApplyPavementWetness(entry.Key, entry.Value);
+                if (entry.Key != null)
+                {
+                    ApplyPavementWetness(entry.Key, entry.Value);
+                    remixAutoPbr?.Apply(entry.Key, roadPuddles > 0);
+                }
 #endif
         }
 
@@ -274,6 +295,8 @@ namespace IVUnity.Resolver
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
                 pavementMaterials.Clear();
                 ClearAlphaEmission();
+                remixAutoPbr?.Dispose();
+                remixAutoPbr = null;
 #endif
             }
         }
@@ -290,6 +313,8 @@ namespace IVUnity.Resolver
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
                 pavementMaterials.Clear();
                 ClearAlphaEmission();
+                remixAutoPbr?.Dispose();
+                remixAutoPbr = null;
 #endif
             }
             loggedMissing.Clear();
@@ -514,18 +539,18 @@ namespace IVUnity.Resolver
                 }
             }
             string textureName = albedo != null ? albedo.name : null;
-            if (surface != HardwareSurface.Transparent && emission == HardwareEmission.None && !glass &&
-                (upwardSurface || IsPavementTexture(textureName)))
+            bool pavement = surface != HardwareSurface.Transparent && emission == HardwareEmission.None && !glass &&
+                (upwardSurface || IsPavementTexture(textureName));
+            if (pavement && normal == null) material.SetTexture("_NormalMap", Texture2D.normalTexture);
+            if (HasRemixAutoPbr) remixAutoPbr.Register(material, source.name, albedo, normal, specular);
+            if (pavement)
             {
                 float drySmoothness = material.GetFloat("_Smoothness");
                 if (upwardSurface && IsRoadTexture(textureName))
-                {
-                    // An authored specular mask gives intensity, not polished asphalt roughness.
                     drySmoothness = Mathf.Min(drySmoothness, .42f);
-                }
-                if (normal == null) material.SetTexture("_NormalMap", Texture2D.normalTexture);
                 pavementMaterials.Add(material, drySmoothness);
                 ApplyPavementWetness(material, drySmoothness);
+                remixAutoPbr?.Apply(material, roadPuddles > 0);
             }
             return material;
 #else

@@ -36,22 +36,31 @@ public static class Gta4IosBuild
         if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS)
             throw new BuildFailedException("Switch the active Build Profile to iOS first.");
 
-        string map = Path.Combine(Application.streamingAssetsPath, MapResourcePack.Folder);
-        string staged = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Library", "Gta4IosExportMap");
-        if (Directory.Exists(staged) || File.Exists(staged + ".meta"))
-            throw new BuildFailedException("Restore the previous export's map folder from " + staged);
+        string projectLibrary = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Library");
+        var localPacks = new[]
+        {
+            (Source: Path.Combine(Application.streamingAssetsPath, MapResourcePack.Folder),
+                Staging: Path.Combine(projectLibrary, "Gta4IosExportMap")),
+            (Source: Path.Combine(Application.streamingAssetsPath, "z_gta4rtx_autopbr"),
+                Staging: Path.Combine(projectLibrary, "Gta4IosExportAutoPbr"))
+        };
+        foreach (var pack in localPacks)
+            if (Directory.Exists(pack.Staging) || File.Exists(pack.Staging + ".meta"))
+                throw new BuildFailedException("Restore the previous export's asset folder from " + pack.Staging);
 
         output = Path.GetFullPath(output);
         Directory.CreateDirectory(Path.GetDirectoryName(output));
-        bool hasMap = Directory.Exists(map);
-        if (hasMap) Directory.Move(map, staged);
         try
         {
-            if (hasMap)
+            bool refresh = false;
+            foreach (var pack in localPacks)
             {
-                if (File.Exists(map + ".meta")) File.Move(map + ".meta", staged + ".meta");
-                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+                if (!Directory.Exists(pack.Source)) continue;
+                Directory.Move(pack.Source, pack.Staging);
+                if (File.Exists(pack.Source + ".meta")) File.Move(pack.Source + ".meta", pack.Staging + ".meta");
+                refresh = true;
             }
+            if (refresh) AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
@@ -65,17 +74,20 @@ public static class Gta4IosBuild
         }
         finally
         {
-            if (hasMap)
+            bool refresh = false;
+            foreach (var pack in localPacks)
             {
-                if (Directory.Exists(map)) Directory.Delete(map);
-                Directory.Move(staged, map);
-                if (File.Exists(staged + ".meta"))
+                if (!Directory.Exists(pack.Staging)) continue;
+                if (Directory.Exists(pack.Source)) Directory.Delete(pack.Source);
+                Directory.Move(pack.Staging, pack.Source);
+                if (File.Exists(pack.Staging + ".meta"))
                 {
-                    File.Copy(staged + ".meta", map + ".meta", overwrite: true);
-                    File.Delete(staged + ".meta");
+                    File.Copy(pack.Staging + ".meta", pack.Source + ".meta", overwrite: true);
+                    File.Delete(pack.Staging + ".meta");
                 }
-                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+                refresh = true;
             }
+            if (refresh) AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
         }
     }
 }

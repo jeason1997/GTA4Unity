@@ -22,7 +22,7 @@ public static class Gta4MapImporter
     internal static bool IsImporting { get; private set; }
 
     [MenuItem("Tools/GTA IV/Import Map Resources")]
-    private static async void ChooseSource()
+    internal static async void ChooseSource()
     {
         string previous = EditorPrefs.GetString(SourcePreference);
         string source = EditorUtility.OpenFolderPanel("Select the folder containing GTAIV.exe",

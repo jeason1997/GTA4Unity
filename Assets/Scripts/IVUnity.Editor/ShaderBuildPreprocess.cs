@@ -44,7 +44,7 @@ namespace IVUnity.Editor
 
             if (report.summary.platform is BuildTarget.StandaloneWindows or BuildTarget.StandaloneWindows64)
             {
-                foreach (var name in new[] { "HDRP/LayeredLit", "HDRP/Unlit" })
+                foreach (var name in new[] { "HDRP/Lit", "HDRP/LayeredLit", "HDRP/Unlit" })
                 {
                     var shader = Shader.Find(name);
                     if (shader == null) continue;

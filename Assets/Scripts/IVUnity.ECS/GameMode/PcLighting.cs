@@ -136,6 +136,9 @@ namespace IVUnity.ECS.GameMode
                 sunData.sunLightConeAngle = realtimeRayTracing ? 0.53f : previousSunConeAngle;
             }
             geometry.SetMode(mode);
+            if (Resolver.MaterialResolver.SetRemixAutoPbr(display.remixAutoPbr) &&
+                mode == GameSettings.PathTracing && RenderPipelineManager.currentPipeline is HDRenderPipeline renderer)
+                renderer.ResetPathTracing(HDCamera.GetOrCreate(camera));
             int pathPercent = mode == GameSettings.PathTracing ? display.renderPercent : 100;
             if (pathPercent < 100)
             {
