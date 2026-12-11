@@ -1,0 +1,203 @@
+#pragma kernel Filter2D
+#pragma kernel FilterArray CAMERA_ARRAY
+#pragma kernel Resolve
+#pragma only_renderers d3d11
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Packing.hlsl"
+
+#ifdef CAMERA_ARRAY
+Texture2DArray<float4> _NoisyColor;
+Texture2DArray<float4> _CameraNormal;
+#define CAMERA_LOAD(texture, pixel) texture.Load(int4(pixel, 0, 0))
+#else
+Texture2D<float4> _NoisyColor;
+Texture2D<float4> _CameraNormal;
+#define CAMERA_LOAD(texture, pixel) texture.Load(int3(pixel, 0))
+#endif
+
+Texture2D<float> _Depth;
+Texture2D<float2> _Motion;
+Texture2D<float4> _HistoryColor;
+Texture2D<float4> _HistorySurface;
+RWTexture2D<float4> _FilteredColor;
+RWTexture2D<float4> _CurrentSurface;
+Texture2D<float4> _TemporalColor;
+Texture2D<float4> _TemporalSurface;
+RWTexture2D<float4> _ResolvedColor;
+float4 _ImageSize;
+float4 _DepthParams;
+float4x4 _InverseViewProjection;
+float4x4 _PreviousView;
+float4x4 _PreviousViewProjection;
+int _UseHistory;
+int _CameraMoving;
+
+float3 ReadNormal(float4 packed)
+{
+    return UnpackNormalOctQuadEncode(Unpack888ToFloat2(packed.rgb) * 2.0 - 1.0);
+}
+
+bool AccumulateHistory(float2 uv, float eyeDepth, float3 normal, out float4 history)
+{
+    history = 0;
+    if (any(uv < 0.0) || any(uv >= 1.0) || eyeDepth <= 0.0) return false;
+
+    float2 samplePosition = uv * _ImageSize.xy - 0.5;
+    int2 basePixel = (int2)floor(samplePosition);
+    float2 fraction = frac(samplePosition);
+    float totalWeight = 0.0;
+    [unroll]
+    for (int y = 0; y < 2; y++)
+    [unroll]
+    for (int x = 0; x < 2; x++)
+    {
+        int2 pixel = clamp(basePixel + int2(x, y), 0, (int2)_ImageSize.xy - 1);
+        float4 surface = _HistorySurface[pixel];
+        if (surface.z <= 0.0 || abs(surface.z - eyeDepth) > max(0.25, eyeDepth * 0.03) ||
+            dot(UnpackNormalOctQuadEncode(surface.xy), normal) < 0.9) continue;
+
+        float weight = (x ? fraction.x : 1.0 - fraction.x) * (y ? fraction.y : 1.0 - fraction.y);
+        history += weight * float4(_HistoryColor[pixel].rgb, surface.w);
+        totalWeight += weight;
+    }
+    history /= max(totalWeight, 1e-5);
+    return totalWeight > 0.1;
+}
+
+void Filter(int2 pixel)
+{
+    int2 size = (int2)_ImageSize.xy;
+    if (any(pixel >= size)) return;
+
+    float rawDepth = _Depth[pixel];
+    float4 center = CAMERA_LOAD(_NoisyColor, pixel);
+    if (rawDepth <= 0.0)
+    {
+        _FilteredColor[pixel] = center;
+        _CurrentSurface[pixel] = 0;
+        return;
+    }
+
+    float4 packed = CAMERA_LOAD(_CameraNormal, pixel);
+    float3 normal = ReadNormal(packed);
+    float eyeDepth = LinearEyeDepth(rawDepth, _DepthParams);
+    float2 uv = (pixel + 0.5) * _ImageSize.zw;
+    float2 motion = _Motion[pixel];
+    float2 previousUV = uv - motion;
+    float4 history = 0;
+    bool valid = false;
+    if (_UseHistory)
+    {
+        float3 world = ComputeWorldSpacePosition(uv, rawDepth, _InverseViewProjection);
+        float previousDepth = -mul(_PreviousView, float4(world, 1.0)).z;
+        float2 cameraUV = ComputeNormalizedDeviceCoordinates(world, _PreviousViewProjection);
+        // The map is mostly static. Use its geometric projection before trying
+        // raster motion, which can describe a different surface at alpha edges.
+        valid = AccumulateHistory(cameraUV, previousDepth, normal, history);
+        if (valid)
+            previousUV = cameraUV;
+        else
+            valid = AccumulateHistory(previousUV, previousDepth, normal, history);
+    }
+
+    // Newly revealed surfaces get a wider filter immediately, without a wait for history.
+    int rings = valid && history.w >= 5.0 ? 1 : 2;
+    float3 spatial = center.rgb;
+    float totalWeight = 1.0;
+    const int2 offsets[8] = {
+        int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
+        int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1)
+    };
+    [loop]
+    for (int ring = 0; ring < rings; ring++)
+    {
+        int radius = 1 << ring;
+        [unroll]
+        for (int i = 0; i < 8; i++)
+        {
+            int2 neighbor = clamp(pixel + offsets[i] * radius, 0, size - 1);
+            float neighborRawDepth = _Depth[neighbor];
+            float neighborDepth = LinearEyeDepth(neighborRawDepth, _DepthParams);
+            float3 neighborNormal = ReadNormal(CAMERA_LOAD(_CameraNormal, neighbor));
+            float weight = saturate(1.0 - abs(neighborDepth - eyeDepth) / max(0.18, eyeDepth * 0.025));
+            weight *= saturate((dot(normal, neighborNormal) - 0.88) / 0.12);
+            weight *= neighborRawDepth > 0.0 ? (i < 4 ? 0.8 : 0.55) / (1.0 + ring) : 0.0;
+            spatial += weight * CAMERA_LOAD(_NoisyColor, neighbor).rgb;
+            totalWeight += weight;
+        }
+    }
+
+    float3 filtered = spatial / totalWeight;
+    float historyLength = 1.0;
+    if (valid)
+    {
+        float moving = saturate(length((uv - previousUV) * _ImageSize.xy));
+        float limit = lerp(18.0, lerp(5.0, 18.0, saturate(packed.a * 4.0)), moving);
+        historyLength = min(history.w + 1.0, limit);
+        float3 sampleColor = lerp(filtered, center.rgb, saturate((historyLength - 4.0) / 12.0));
+        // A light absent from this stochastic sample must not clamp valid history to black.
+        filtered = lerp(history.rgb, sampleColor, rcp(historyLength));
+    }
+    _FilteredColor[pixel] = float4(filtered, center.a);
+    _CurrentSurface[pixel] = float4(PackNormalOctQuadEncode(normal), eyeDepth, historyLength);
+}
+
+[numthreads(8, 8, 1)]
+void Filter2D(uint3 thread : SV_DispatchThreadID) { Filter(thread.xy); }
+
+[numthreads(8, 8, 1)]
+void FilterArray(uint3 thread : SV_DispatchThreadID) { Filter(thread.xy); }
+
+
+
+// Stabilize low-confidence regions in the current frame before upscaling.
+// Keep this result out of the temporal history so edges do not soften indefinitely.
+[numthreads(8, 8, 1)]
+void Resolve(uint3 thread : SV_DispatchThreadID)
+{
+    int2 pixel = thread.xy;
+    int2 size = (int2)_ImageSize.xy;
+    if (any(pixel >= size)) return;
+
+    float4 color = _TemporalColor[pixel];
+    float4 guide = _TemporalSurface[pixel];
+    if (guide.z <= 0.0 || (guide.w >= 12.0 && !_CameraMoving))
+    {
+        _ResolvedColor[pixel] = color;
+        return;
+    }
+
+    float3 normal = UnpackNormalOctQuadEncode(guide.xy);
+    float confidence = saturate((guide.w - 2.0) / 10.0);
+    float luminance = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
+    float shadowWeight = _CameraMoving ? saturate(1.0 - luminance / 0.2) : 0.0;
+    int stride = (guide.w < 5.0 || shadowWeight > 0.5) ? 2 : 1;
+    float3 sum = 0.0;
+    float totalWeight = 0.0;
+    [unroll]
+    for (int y = -2; y <= 2; y++)
+    [unroll]
+    for (int x = -2; x <= 2; x++)
+    {
+        int2 neighbor = clamp(pixel + int2(x, y) * stride, 0, size - 1);
+        float4 surface = _TemporalSurface[neighbor];
+        float depthWeight = saturate(1.0 - abs(surface.z - guide.z) / max(0.15, guide.z * 0.025));
+        float normalWeight = saturate((dot(UnpackNormalOctQuadEncode(surface.xy), normal) - 0.9) * 10.0);
+        float spatial = rcp(1.0 + x * x + y * y);
+        float weight = depthWeight * normalWeight * spatial;
+        sum += _TemporalColor[neighbor].rgb * weight;
+        totalWeight += weight;
+    }
+
+    float3 neighborhood = sum / max(totalWeight, 1e-5);
+    float averageLuminance = dot(neighborhood, float3(0.2126, 0.7152, 0.0722));
+    float retainedDetail = lerp(lerp(0.12, 0.8, confidence), 0.18, shadowWeight);
+    // Chroma has much higher visible variance in dark regions. Stabilize it
+    // independently while retaining the luminance of small lit details.
+    float3 colorChroma = color.rgb - luminance;
+    float3 neighborhoodChroma = neighborhood - averageLuminance;
+    float resolvedLuminance = lerp(averageLuminance, luminance, retainedDetail);
+    float3 resolvedChroma = lerp(neighborhoodChroma, colorChroma, retainedDetail * (1.0 - 0.9 * shadowWeight));
+    _ResolvedColor[pixel] = float4(max(0.0, resolvedLuminance + resolvedChroma), color.a);
+}

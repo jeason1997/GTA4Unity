@@ -76,12 +76,16 @@ namespace IVUnity.ECS.GameMode
         private readonly HashSet<(int Mesh, int Material, ushort SubMesh)> changedBatches = new();
         private readonly List<BatchedTransform> batchTransforms = new();
         private bool batchSubmissionFailed;
-        private bool UsesInstanceBatches => realtime && !batchSubmissionFailed;
+        private bool UsesInstanceBatches => (realtime || realtimePath) && !batchSubmissionFailed;
         private NativeParallelHashMap<Entity, Candidate> previousCandidates = new(1024, Allocator.Persistent);
         private NativeParallelHashMap<Entity, Candidate> currentCandidates = new(1024, Allocator.Persistent);
         private readonly List<Entity> removedInstances = new();
         private readonly Plane[] effectFrustum = new Plane[6];
         private bool realtime;
+        private bool realtimePath;
+#if UNITY_64
+        private HDDenoiserType progressiveDenoiser;
+#endif
         private HdrpWaterSurface pathWater;
         private int pathWaterHandle;
         private readonly List<int> pathWaterDepthHandles = new();
@@ -178,9 +182,9 @@ namespace IVUnity.ECS.GameMode
             path.maximumSamples.Override(64);
 #if UNITY_64
             if (Denoiser.IsDenoiserTypeSupported(DenoiserType.Optix))
-                path.denoising.Override(HDDenoiserType.Optix);
+                progressiveDenoiser = HDDenoiserType.Optix;
             else if (Denoiser.IsDenoiserTypeSupported(DenoiserType.OpenImageDenoise))
-                path.denoising.Override(HDDenoiserType.OpenImageDenoise);
+                progressiveDenoiser = HDDenoiserType.OpenImageDenoise;
 #endif
             cameraData.customRenderingSettings = true;
             foreach (var field in new[] { FrameSettingsField.RayTracing, FrameSettingsField.SSGI, FrameSettingsField.SSAO,
@@ -200,16 +204,29 @@ namespace IVUnity.ECS.GameMode
             rayTracingProfile.TryGet<PathTracing>(out var path);
             rayTracingProfile.TryGet<ScreenSpaceReflection>(out var reflections);
             bool requestedRealtime = mode == GameSettings.RealtimeRayTracing;
-            if (realtime != requestedRealtime)
+            bool requestedRealtimePath = mode == GameSettings.RealtimePathTracing;
+            if (realtime != requestedRealtime || realtimePath != requestedRealtimePath)
             {
                 realtime = requestedRealtime;
+                realtimePath = requestedRealtimePath;
                 ClearMapInstances();
             }
             gi.enable.Override(realtime);
             cameraData.renderingPathCustomFrameSettings.SetEnabled(FrameSettingsField.SSR, realtime);
             cameraData.renderingPathCustomFrameSettings.SetEnabled(FrameSettingsField.ScreenSpaceShadows, realtime);
             reflections.enabled.Override(realtime);
-            path.enable.Override(mode == GameSettings.PathTracing);
+            path.enable.Override(GameSettings.IsPathLighting(mode));
+            path.maximumSamples.Override(realtimePath ? 1 : 64);
+            // Keep the full lighting path, including direct light after transmission and reflection.
+#if UNITY_64
+            path.denoising.Override(realtimePath ? HDDenoiserType.None : progressiveDenoiser);
+#endif
+            foreach (var field in new[] { FrameSettingsField.MotionVectors, FrameSettingsField.ObjectMotionVectors,
+                FrameSettingsField.CustomPass })
+            {
+                cameraData.renderingPathCustomFrameSettings.SetEnabled(field, realtimePath);
+                cameraData.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)field] = realtimePath;
+            }
         }
 
         public void UpdateEnvironment(Cubemap sky, Cubemap displayedSky, MapEnvironment environment)
@@ -300,7 +317,9 @@ namespace IVUnity.ECS.GameMode
             attachedCamera = HDCamera.GetOrCreate(camera);
             attachedCamera.rayTracingAccelerationStructure = accelerationStructure;
             int entityOrder = manager.EntityOrderVersion;
-            if (!realtime)
+            if (realtimePath)
+                pipeline.ResetPathTracing(attachedCamera);
+            else if (!realtime)
             {
                 // Keep showing a fresh preview while the camera and streamed scene settle.
                 // Start progressive sampling once, on the final set of visible instances.
@@ -406,7 +425,7 @@ namespace IVUnity.ECS.GameMode
 
         private void ResetPathAfterGeometryChange(HDRenderPipeline pipeline)
         {
-            if (realtime) return;
+            if (realtime || realtimePath) return;
             pathSettleUntil = Time.realtimeSinceStartup + PathSceneSettleSeconds;
             pipeline.ResetPathTracing(attachedCamera);
         }
@@ -683,6 +702,12 @@ namespace IVUnity.ECS.GameMode
             instances.Clear();
             batches.Clear();
             changedBatches.Clear();
+            pathWater = null;
+            pathWaterHandle = 0;
+            pathWaterDepthHandles.Clear();
+            sceneInstances.Clear();
+            SyncPathWater();
+            SyncSceneMeshes();
             foreach (var item in currentCandidates)
                 SyncInstance(graphics, item.Key, item.Value.Binding, item.Value.Transform);
             return true;

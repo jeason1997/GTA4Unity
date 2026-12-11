@@ -74,8 +74,8 @@ namespace IVUnity.ECS
             dlssFrameGenerationMultiplier = Mathf.Clamp(dlssFrameGenerationMultiplier, 0, 6);
             shadows = Mathf.Clamp(shadows, 0, 2);
             if (lightingMode < 0) lightingMode = bakedLighting ? 1 : 0;
-            lightingMode = Mathf.Clamp(lightingMode, 0, GameSettings.HdrpBakedLighting);
-            if (!GameSettings.HardwareLightingPlatform && lightingMode is GameSettings.RealtimeRayTracing or GameSettings.PathTracing)
+            lightingMode = Mathf.Clamp(lightingMode, 0, GameSettings.RealtimePathTracing);
+            if (!GameSettings.HardwareLightingPlatform && GameSettings.IsDxrMode(lightingMode))
                 lightingMode = 0;
             if (!Enum.IsDefined(typeof(MapWeather), weather)) weather = MapWeather.Clear;
             rainIntensity = Mathf.Clamp(rainIntensity, 0, 100);
@@ -124,8 +124,10 @@ namespace IVUnity.ECS
         public const int RealtimeRayTracing = 3;
         public const int PathTracing = 4;
         public const int HdrpBakedLighting = 5;
-        public static bool IsHardwareLighting(int mode) =>
-            (mode is RealtimeRayTracing or PathTracing) && HardwareLightingPlatform;
+        public const int RealtimePathTracing = 6;
+        public static bool IsPathLighting(int mode) => mode is PathTracing or RealtimePathTracing;
+        internal static bool IsDxrMode(int mode) => mode == RealtimeRayTracing || IsPathLighting(mode);
+        public static bool IsHardwareLighting(int mode) => IsDxrMode(mode) && HardwareLightingPlatform;
         public static bool SupportsEnvironmentSettings(int mode) =>
             mode == 0 || IsHardwareLighting(mode);
         internal static uint MapHourBit => 1u << ((Current != null && SupportsEnvironmentSettings(ActiveLightingMode)

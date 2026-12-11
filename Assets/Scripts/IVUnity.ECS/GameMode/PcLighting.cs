@@ -39,6 +39,7 @@ namespace IVUnity.ECS.GameMode
         private DlssSuperResolution appliedDlss;
         private Vector2Int appliedDlssOutput;
         private PathTracingOutput pathOutput;
+        private RealtimePathDenoising realtimePathDenoising;
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
         private readonly PcFrameGeneration frameGeneration;
 #endif
@@ -75,7 +76,7 @@ namespace IVUnity.ECS.GameMode
                 return DlssBackend.None;
             if (mode == GameSettings.RealtimeRayTracing && HDDynamicResolutionPlatformCapabilities.DLSSDetected)
                 return DlssBackend.Hdrp;
-            return (mode is GameSettings.RealtimeRayTracing or GameSettings.PathTracing) && active.DirectDlssSupported
+            return GameSettings.IsDxrMode(mode) && active.DirectDlssSupported
                 ? DlssBackend.Direct : DlssBackend.None;
         }
 
@@ -198,15 +199,25 @@ namespace IVUnity.ECS.GameMode
                 sunData.sunLightConeAngle = realtimeRayTracing ? 0.53f : previousSunConeAngle;
             }
             geometry.SetMode(mode);
-            if (Resolver.MaterialResolver.SetRemixAutoPbr(display.remixAutoPbr) &&
-                mode == GameSettings.PathTracing && RenderPipelineManager.currentPipeline is HDRenderPipeline renderer)
-                renderer.ResetPathTracing(HDCamera.GetOrCreate(camera));
+            if (mode == GameSettings.RealtimePathTracing)
+                realtimePathDenoising ??= new RealtimePathDenoising(camera);
+            else if (realtimePathDenoising != null)
+            {
+                realtimePathDenoising.Dispose();
+                realtimePathDenoising = null;
+            }
+            if (Resolver.MaterialResolver.SetRemixAutoPbr(display.remixAutoPbr))
+            {
+                realtimePathDenoising?.Invalidate();
+                if (mode == GameSettings.PathTracing && RenderPipelineManager.currentPipeline is HDRenderPipeline renderer)
+                    renderer.ResetPathTracing(HDCamera.GetOrCreate(camera));
+            }
             appliedDlssBackend = GetDlssBackend(mode);
             var selectedDlss = appliedDlssBackend == DlssBackend.None ? DlssSuperResolution.Off
                 : DlssRenderScale.Resolve(DlssOutputSize, appliedDlssBackend == DlssBackend.Direct, display.dlssSuperResolution);
             var directDlss = appliedDlssBackend == DlssBackend.Direct ? selectedDlss : DlssSuperResolution.Off;
             bool useDirectDlss = directDlss != DlssSuperResolution.Off;
-            if (useDirectDlss || (mode == GameSettings.PathTracing && display.renderPercent < 100))
+            if (useDirectDlss || (GameSettings.IsPathLighting(mode) && display.renderPercent < 100))
             {
                 pathOutput ??= new PathTracingOutput(camera);
                 pathOutput.Update(display.renderPercent, display.fsr && FSRUtils.IsSupported(), directDlss);
@@ -219,7 +230,7 @@ namespace IVUnity.ECS.GameMode
             var dlss = appliedDlssBackend == DlssBackend.Hdrp ? selectedDlss : DlssSuperResolution.Off;
             bool useDlss = dlss != DlssSuperResolution.Off;
             appliedDlssOutput = DlssOutputSize;
-            int renderPercent = mode == GameSettings.PathTracing || useDirectDlss || useDlss ? 100 : display.renderPercent;
+            int renderPercent = GameSettings.IsPathLighting(mode) || useDirectDlss || useDlss ? 100 : display.renderPercent;
             bool useFsr = renderPercent < 100 && display.fsr && FSRUtils.IsSupported();
             if (appliedRenderPercent == renderPercent && appliedFsr == useFsr && appliedDlss == dlss) return;
             appliedDlss = dlss;
@@ -256,6 +267,7 @@ namespace IVUnity.ECS.GameMode
 
         public void UpdateEnvironment(MapEnvironment environment)
         {
+            realtimePathDenoising?.Invalidate();
             Cubemap radiance = null;
             Cubemap background = null;
             try
@@ -369,6 +381,7 @@ namespace IVUnity.ECS.GameMode
             frameGeneration.Unregister();
 #endif
             pathOutput?.Dispose();
+            realtimePathDenoising?.Dispose();
             geometry.Dispose();
             if (camera != null) camera.allowDynamicResolution = previousDynamicResolution;
             if (cameraData != null)

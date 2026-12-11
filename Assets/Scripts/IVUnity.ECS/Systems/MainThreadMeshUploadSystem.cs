@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using IVUnity.Resolver; // MaterialResolver
+using IVUnity.ECS.UI;
+using Stopwatch = System.Diagnostics.Stopwatch;
 using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Transforms;
@@ -18,6 +20,7 @@ namespace IVUnity.ECS
     [UpdateInGroup(typeof(WorldAssetSystemGroup))]
     public partial class MainThreadMeshUploadSystem : SystemBase
     {
+        private static readonly long RealtimePathUploadTicks = Stopwatch.Frequency / 400;
         private static readonly ProfilerMarker UploadMeshes = new("GTA4.UploadStreamedMeshes");
         private static readonly ProfilerMarker CreateStreamedMesh = new("GTA4.CreateStreamedMesh");
         private static readonly ProfilerMarker RegisterStreamedResources = new("GTA4.RegisterStreamedResources");
@@ -62,7 +65,13 @@ namespace IVUnity.ECS
 
             FlushMissingTextureReport();
 
-            while (budget > 0 && loader.TryTakeResult(out var result))
+            // Long uploads cannot be interrupted. Start at least one result, but leave the
+            // remainder queued once this frame has spent its streaming budget.
+            long uploadDeadline = GameSettings.ActiveLightingMode == GameSettings.RealtimePathTracing && LoadingState.Finished
+                ? Stopwatch.GetTimestamp() + RealtimePathUploadTicks
+                : long.MaxValue;
+            while (budget > 0 && (budget == cfg.MaxUploadsPerFrame || Stopwatch.GetTimestamp() < uploadDeadline) &&
+                loader.TryTakeResult(out var result))
             {
                 budget--;
                 var entry = cache.GetOrCreate(result.Hash);

@@ -168,13 +168,14 @@ namespace IVUnity.ECS.UI
             int[] lightingModes = { 0, 1, 2, GameSettings.HdrpBakedLighting };
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             if (IVUnity.ECS.GameMode.PcLighting.Available)
-                lightingModes = new[] { 0, GameSettings.RealtimeRayTracing, GameSettings.PathTracing, 1, 2, GameSettings.HdrpBakedLighting };
+                lightingModes = new[] { 0, GameSettings.RealtimeRayTracing, GameSettings.PathTracing, GameSettings.RealtimePathTracing, 1, 2, GameSettings.HdrpBakedLighting };
 #endif
             Choice(displayRows, "光照模式", lightingModes, () => Options.lightingMode, v => Options.lightingMode = v,
                 v => (v switch
                 {
                     GameSettings.RealtimeRayTracing => "实时光追",
                     GameSettings.PathTracing => "路径追踪",
+                    GameSettings.RealtimePathTracing => "实时路径追踪",
                     GameSettings.HdrpBakedLighting => FunlandLightingBindings.HdrpAvailable ? "HDRP 光追烘焙版" : "HDRP 光追烘焙版（缺少数据）",
                     1 => MapBakedLighting.Available ? "现有地图烘焙" : "现有地图烘焙（缺少数据）",
                     2 => FunlandLightingBindings.Available ? "光追烘焙版" : "光追烘焙版（缺少数据）",

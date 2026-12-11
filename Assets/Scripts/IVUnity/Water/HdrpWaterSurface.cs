@@ -150,7 +150,7 @@ namespace IVUnity
         {
             UpdateRasterDepth();
             // Keep progressive captures static while they accumulate.
-            if (material == null || GameSettings.ActiveLightingMode == GameSettings.PathTracing) return;
+            if (material == null || GameSettings.IsPathLighting(GameSettings.ActiveLightingMode)) return;
             float phase = Time.time * .035f;
             var offset = new Vector2(phase % 1f, phase * .6f % 1f);
             material.SetTextureOffset("_BaseColorMap", offset);

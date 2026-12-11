@@ -86,7 +86,7 @@ namespace IVUnity.ECS.GameMode
             if (environment.IsRaining && settings.rainIntensity > 0)
                 rain ??= new MapRain(gameCamera);
             rain?.SetIntensity(environment.IsRaining ? settings.rainIntensity : 0,
-                lightingMode == GameSettings.PathTracing);
+                GameSettings.IsPathLighting(lightingMode));
             bakedLighting.SetMode(lightingMode == 1 ? 1 : 0);
             bool funlandOnly = lightingMode is 2 or GameSettings.HdrpBakedLighting;
             Shader.SetGlobalFloat(FunlandOnly, funlandOnly ? 1f : 0f);

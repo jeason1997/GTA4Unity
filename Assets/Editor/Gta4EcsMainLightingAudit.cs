@@ -57,7 +57,10 @@ internal static class Gta4EcsMainLightingAudit
     private static readonly Dictionary<string, ProfilerRecorder> PerfRecorders = new();
     private static readonly List<ProfilingSampler> GpuPassSamplers = new();
     private static readonly List<double> GpuPassTotals = new();
+    private static readonly List<int> GpuPassCounts = new();
     private static LocalTransform perfOrigin;
+    private static float perfYaw;
+    private static bool perfCaptureReady;
     private static int nextPerfCoverageMeter;
     private static readonly List<(int Meters, int Instances)> PerfCoverage = new();
 
@@ -66,18 +69,25 @@ internal static class Gta4EcsMainLightingAudit
         var arguments = Environment.GetCommandLineArgs();
         int index = Array.IndexOf(arguments, "-gta4AuditMode");
         if (index < 0 || index + 1 >= arguments.Length ||
-            !int.TryParse(arguments[index + 1], out int mode) || mode < 0 || mode > GameSettings.HdrpBakedLighting ||
+            !int.TryParse(arguments[index + 1], out int mode) || mode < 0 || mode > GameSettings.RealtimePathTracing ||
             Array.IndexOf(arguments, "-gta4LightingAuditProfile") < 0)
             throw new InvalidOperationException("Specify a lighting mode and the isolated audit profile.");
         SessionState.SetInt(Running, mode);
         if (Array.IndexOf(arguments, "-gta4ReadSavedMode") < 0)
         {
             bool checkFsr = Array.IndexOf(arguments, "-gta4AuditFsr") >= 0;
+            int clock = Array.IndexOf(arguments, "-gta4AuditClock");
+            int dlssTier = Array.IndexOf(arguments, "-gta4AuditDlssTier");
             PlayerPrefs.SetString(SaveKey, JsonUtility.ToJson(new DisplayOptions
             {
                 lightingMode = Array.IndexOf(arguments, "-gta4AuditLiveBakedSwitch") >= 0 ? 0 : mode,
                 renderPercent = ReadRenderPercent(arguments, checkFsr ? 70 : 100),
-                fsr = true
+                fsr = true,
+                timeMinutes = clock >= 0 ? int.Parse(arguments[clock + 1], CultureInfo.InvariantCulture) : -1,
+                dlssSuperResolution = dlssTier >= 0
+                    ? Enum.Parse<DlssSuperResolution>(arguments[dlssTier + 1], true)
+                    : Array.IndexOf(arguments, "-gta4AuditDlssQuality") >= 0
+                        ? DlssSuperResolution.Quality : DlssSuperResolution.Off
             }));
             PlayerPrefs.Save();
         }
@@ -122,6 +132,7 @@ internal static class Gta4EcsMainLightingAudit
         var arguments = Environment.GetCommandLineArgs();
         bool screen = Array.IndexOf(arguments, "-gta4AuditScreen") >= 0;
         bool perf = Array.IndexOf(arguments, "-gta4AuditPerf") >= 0;
+        bool turnInPlace = Array.IndexOf(arguments, "-gta4AuditTurnInPlace") >= 0;
         if (EditorApplication.timeSinceStartup > 320)
         {
             Debug.LogError("GTA4_ECSMAIN timeout waiting for the streamed DXR scene");
@@ -140,7 +151,8 @@ internal static class Gta4EcsMainLightingAudit
         if (world == null || !world.IsCreated || camera == null) return;
         if (target == null && !screen)
         {
-            target = new RenderTexture(perf ? 1920 : 1280, perf ? 1080 : 800, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            bool fullHd = perf && mode != GameSettings.RealtimePathTracing;
+            target = new RenderTexture(fullHd ? 1920 : 1280, fullHd ? 1080 : 800, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             target.Create();
             camera.targetTexture = target;
         }
@@ -329,7 +341,7 @@ internal static class Gta4EcsMainLightingAudit
             bool pathEnabled = hdCamera.volumeStack.GetComponent<PathTracing>().enable.value;
             bool giEnabled = hdCamera.volumeStack.GetComponent<GlobalIllumination>().enable.value;
             Debug.Log($"GTA4_HARDWARE_SWITCH step={hardwareModeSwitchStage} mode={mode} instances={count} gi={giEnabled} path={pathEnabled}");
-            if (pathEnabled != (mode == GameSettings.PathTracing) ||
+            if (pathEnabled != GameSettings.IsPathLighting(mode) ||
                 giEnabled != (mode == GameSettings.RealtimeRayTracing))
             {
                 Finish(1);
@@ -362,8 +374,16 @@ internal static class Gta4EcsMainLightingAudit
                     PerfCoverage.Add((nextPerfCoverageMeter, count));
                     nextPerfCoverageMeter += 12;
                 }
-                pose.Position.x += perfStage == 2 ? travel : 120f - travel;
-                world.EntityManager.SetComponentData(control.GetSingletonEntity(), pose);
+                if (!turnInPlace)
+                    pose.Position.x += perfStage == 2 ? travel : 120f - travel;
+                var entity = control.GetSingletonEntity();
+                if (Array.IndexOf(arguments, "-gta4AuditTurn") >= 0)
+                {
+                    var settings = world.EntityManager.GetComponentData<FlyingCameraSettings>(entity);
+                    settings.Yaw = perfYaw + 20f * math.sin(travel * 0.15f);
+                    world.EntityManager.SetComponentData(entity, settings);
+                }
+                world.EntityManager.SetComponentData(entity, pose);
             }
             if (EditorApplication.timeSinceStartup - perfMeasureStart < 10) return;
             PerfFrames.Sort();
@@ -393,7 +413,28 @@ internal static class Gta4EcsMainLightingAudit
                 foreach (var sampler in GpuPassSamplers) sampler.enableRecording = false;
                 GpuPassSamplers.Clear();
                 GpuPassTotals.Clear();
-                Finish(0);
+                GpuPassCounts.Clear();
+                if (mode == GameSettings.RealtimePathTracing && Array.IndexOf(arguments, "-gta4AuditTurn") >= 0)
+                {
+                    string motionKind = turnInPlace ? "TurnInPlace" : "NightMotion";
+                    CapturePathAuditFrame($"Library/GTA4-RealtimePath-{motionKind}-{GameSettings.Current.dlssSuperResolution}.png");
+                }
+                if (mode == GameSettings.RealtimePathTracing &&
+                    Array.IndexOf(arguments, "-gta4AuditComparePath") >= 0)
+                {
+                    using var control = world.EntityManager.CreateEntityQuery(
+                        ComponentType.ReadOnly<Possessed>(), ComponentType.ReadWrite<LocalTransform>());
+                    var entity = control.GetSingletonEntity();
+                    world.EntityManager.SetComponentData(entity, perfOrigin);
+                    var settings = world.EntityManager.GetComponentData<FlyingCameraSettings>(entity);
+                    settings.Yaw = perfYaw;
+                    world.EntityManager.SetComponentData(entity, settings);
+                    perfCaptureReady = true;
+                    perfStage = 0;
+                    readyTime = EditorApplication.timeSinceStartup;
+                    return;
+                }
+                Finish(mode != GameSettings.RealtimePathTracing || VerifyMenu(mode) ? 0 : 1);
                 return;
             }
             LogPerfRecorders();
@@ -409,7 +450,10 @@ internal static class Gta4EcsMainLightingAudit
             using var perfFocus = world.EntityManager.CreateEntityQuery(
                 ComponentType.ReadOnly<Possessed>(), ComponentType.ReadOnly<LocalTransform>());
             if (perfFocus.CalculateEntityCount() != 1) { Finish(1); return; }
-            perfOrigin = world.EntityManager.GetComponentData<LocalTransform>(perfFocus.GetSingletonEntity());
+            var perfEntity = perfFocus.GetSingletonEntity();
+            perfOrigin = world.EntityManager.GetComponentData<LocalTransform>(perfEntity);
+            if (Array.IndexOf(arguments, "-gta4AuditTurn") >= 0)
+                perfYaw = world.EntityManager.GetComponentData<FlyingCameraSettings>(perfEntity).Yaw;
             int uploadBudget = Array.IndexOf(arguments, "-gta4AuditUploadBudget");
             if (uploadBudget >= 0)
             {
@@ -454,7 +498,32 @@ internal static class Gta4EcsMainLightingAudit
             return;
         }
         if (EditorApplication.timeSinceStartup - readyTime < 8) return;
-        if (perf)
+        if (mode == GameSettings.RealtimePathTracing)
+        {
+            var pathSettings = hdCamera.volumeStack.GetComponent<PathTracing>();
+            var passes = CustomPassVolume.GetGlobalCustomPasses(CustomPassInjectionPoint.BeforePostProcess);
+            var denoiser = passes.Find(pass => pass.instance.name == "Realtime path tracing denoising").instance;
+            bool history = denoiser?.GetType().GetProperty("UsedHistory", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.GetValue(denoiser) is true;
+            Debug.Log($"GTA4_REALTIME_PATH enabled={pathSettings.enable.value} samples={pathSettings.maximumSamples.value} depth={pathSettings.maximumDepth.value} history={history}");
+            if (!pathSettings.enable.value || pathSettings.maximumSamples.value != 1 || pathSettings.maximumDepth.value < 4 || !history)
+            {
+                Finish(1);
+                return;
+            }
+            if (GameSettings.Current.dlssSuperResolution != DlssSuperResolution.Off)
+            {
+                int create = UnityRhi.RhiCore.DlssLastCreateResult;
+                int evaluate = UnityRhi.RhiCore.DlssLastEvaluateResult;
+                Debug.Log($"GTA4_REALTIME_PATH_DLSS create={create:X8} evaluate={evaluate:X8} internal={hdCamera.actualWidth}x{hdCamera.actualHeight} output={target.width}x{target.height}");
+                if (create != 1 || evaluate != 1 || hdCamera.actualWidth >= target.width)
+                {
+                    Finish(1);
+                    return;
+                }
+            }
+        }
+        if (perf && !(Array.IndexOf(arguments, "-gta4AuditComparePath") >= 0 && perfCaptureReady))
         {
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
@@ -468,7 +537,7 @@ internal static class Gta4EcsMainLightingAudit
         }
         bool gi = hdCamera.volumeStack.GetComponent<GlobalIllumination>().enable.value;
         bool path = hdCamera.volumeStack.GetComponent<PathTracing>().enable.value;
-        if (gi != (mode == GameSettings.RealtimeRayTracing) || path != (mode == GameSettings.PathTracing))
+        if (gi != (mode == GameSettings.RealtimeRayTracing) || path != GameSettings.IsPathLighting(mode))
         {
             Debug.LogError($"GTA4_ECSMAIN unexpected mode={mode} gi={gi} path={path}");
             Finish(1);
@@ -633,6 +702,24 @@ internal static class Gta4EcsMainLightingAudit
             positioned = false;
             return;
         }
+        if (Array.IndexOf(arguments, "-gta4AuditComparePath") >= 0)
+        {
+            if (mode == GameSettings.RealtimePathTracing)
+            {
+                GameSettings.Current.lightingMode = GameSettings.PathTracing;
+                GameSettings.Apply();
+                SessionState.SetInt(Running, GameSettings.PathTracing);
+                readyTime = EditorApplication.timeSinceStartup;
+            }
+            else
+                Finish(VerifyMenu(mode) ? 0 : 1);
+            return;
+        }
+        if (mode == GameSettings.RealtimePathTracing)
+        {
+            Finish(VerifyMenu(mode) ? 0 : 1);
+            return;
+        }
         using var focus = world.EntityManager.CreateEntityQuery(
             ComponentType.ReadOnly<Possessed>(), ComponentType.ReadWrite<LocalTransform>());
         if (focus.CalculateEntityCount() != 1)
@@ -649,21 +736,42 @@ internal static class Gta4EcsMainLightingAudit
         travelStage = 1;
     }
 
+    private static void CapturePathAuditFrame(string path)
+    {
+        var previous = RenderTexture.active;
+        var image = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
+        try
+        {
+            RenderTexture.active = target;
+            image.ReadPixels(new Rect(0, 0, image.width, image.height), 0, 0);
+            File.WriteAllBytes(path, image.EncodeToPNG());
+        }
+        finally
+        {
+            RenderTexture.active = previous;
+            UnityEngine.Object.Destroy(image);
+        }
+    }
+
     private static void SamplePerfFrame(ScriptableRenderContext _, Camera camera)
     {
-        if (camera != Camera.main || camera.targetTexture != target) return;
+        // Path tracing may render to an internal DLSS/FSR target before presenting to the audit target.
+        if (camera != Camera.main) return;
         double now = EditorApplication.timeSinceStartup;
         if (now < perfMeasureStart) return;
         if (lastPerfFrame > 0) PerfFrames.Add((now - lastPerfFrame) * 1000);
         lastPerfFrame = now;
+        for (int i = 0; i < GpuPassSamplers.Count; i++)
+        {
+            GpuPassTotals[i] += GpuPassSamplers[i].gpuElapsedTime;
+            GpuPassCounts[i] += GpuPassSamplers[i].gpuSampleCount;
+        }
         FrameTimingManager.CaptureFrameTimings();
         if (FrameTimingManager.GetLatestTimings(1, PerfTimings) == 0) return;
         var timing = PerfTimings[0];
         if (timing.frameStartTimestamp == lastPerfTimestamp || timing.gpuFrameTime <= 0) return;
         lastPerfTimestamp = timing.frameStartTimestamp;
         PerfGpuFrames.Add(timing.gpuFrameTime);
-        for (int i = 0; i < GpuPassSamplers.Count; i++)
-            GpuPassTotals[i] += GpuPassSamplers[i].gpuElapsedTime;
     }
 
     private static void ResetPerfSamples(double start)
@@ -672,7 +780,11 @@ internal static class Gta4EcsMainLightingAudit
         lastPerfFrame = 0;
         PerfFrames.Clear();
         PerfGpuFrames.Clear();
-        for (int i = 0; i < GpuPassTotals.Count; i++) GpuPassTotals[i] = 0;
+        for (int i = 0; i < GpuPassTotals.Count; i++)
+        {
+            GpuPassTotals[i] = 0;
+            GpuPassCounts[i] = 0;
+        }
         foreach (var entry in PerfRecorders)
         {
             var recorder = entry.Value;
@@ -700,6 +812,7 @@ internal static class Gta4EcsMainLightingAudit
             sampler.enableRecording = true;
             GpuPassSamplers.Add(sampler);
             GpuPassTotals.Add(0);
+            GpuPassCounts.Add(0);
         }
         var buildType = typeof(GameSettings).Assembly.GetType("IVUnity.ECS.GameMode.StreamedMapRayTracing");
         if (buildType?.GetField("MapBuildGpu", BindingFlags.Static | BindingFlags.NonPublic)?.GetValue(null)
@@ -708,6 +821,7 @@ internal static class Gta4EcsMainLightingAudit
             buildSampler.enableRecording = true;
             GpuPassSamplers.Add(buildSampler);
             GpuPassTotals.Add(0);
+            GpuPassCounts.Add(0);
         }
     }
 
@@ -722,6 +836,7 @@ internal static class Gta4EcsMainLightingAudit
             if (description.UnitType != ProfilerMarkerDataUnit.TimeNanoseconds || PerfRecorders.ContainsKey(name)) continue;
             if (name is "Main Thread" or "Render Thread" or "PlayerLoop" or "EditorLoop" ||
                 name.Contains("Gfx.Wait") || name.Contains("RenderPipeline") || name.Contains("RayTracing") ||
+                name.Contains("Path Tracing") || name.Contains("DLSS") ||
                 name is "GC.Collect" or "GC.Alloc" or "GC.Finalizer" ||
                 name.StartsWith("IVUnity", StringComparison.Ordinal) || name.StartsWith("GTA4.", StringComparison.Ordinal))
                 PerfRecorders.Add(name, new ProfilerRecorder(handle, 512,
@@ -732,9 +847,9 @@ internal static class Gta4EcsMainLightingAudit
 
     private static void LogPerfRecorders()
     {
-        if (PerfGpuFrames.Count > 0)
-            for (int i = 0; i < GpuPassSamplers.Count; i++)
-                Debug.Log($"GTA4_GPU_PASS stage={perfStage} {GpuPassSamplers[i].name}={GpuPassTotals[i] / PerfGpuFrames.Count:F3}ms");
+        for (int i = 0; i < GpuPassSamplers.Count; i++)
+            if (GpuPassCounts[i] > 0)
+                Debug.Log($"GTA4_GPU_PASS stage={perfStage} {GpuPassSamplers[i].name}={GpuPassTotals[i] / GpuPassCounts[i]:F3}ms samples={GpuPassCounts[i]}");
 
         var timings = new List<(string Name, double Milliseconds, double P95, double Max)>();
         foreach (var entry in PerfRecorders)
@@ -810,7 +925,7 @@ internal static class Gta4EcsMainLightingAudit
             return false;
         }
         Debug.Log($"GTA4_ECSMAIN build target={EditorUserBuildSettings.activeBuildTarget} hdrp={includesHdrp}");
-        var order = mobileAudit ? new[] { 0, 1, 2, GameSettings.HdrpBakedLighting } : new[] { 0, GameSettings.RealtimeRayTracing, GameSettings.PathTracing, 1, 2, GameSettings.HdrpBakedLighting };
+        var order = mobileAudit ? new[] { 0, 1, 2, GameSettings.HdrpBakedLighting } : new[] { 0, GameSettings.RealtimeRayTracing, GameSettings.PathTracing, GameSettings.RealtimePathTracing, 1, 2, GameSettings.HdrpBakedLighting };
         int start = Array.IndexOf(order, startupMode);
         for (int offset = 1; offset <= order.Length; offset++)
         {
