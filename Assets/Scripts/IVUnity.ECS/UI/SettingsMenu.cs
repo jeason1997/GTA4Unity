@@ -181,6 +181,22 @@ namespace IVUnity.ECS.UI
                     2 => FunlandLightingBindings.Available ? "光追烘焙版" : "光追烘焙版（缺少数据）",
                     _ => "实时太阳光"
                 }) + (GameSettings.LightingRestartRequired ? "（重启后生效）" : "")).name = "settings-lighting-mode";
+            Choice(displayRows, "自动曝光", new[] { 0, 1 }, () => Options.automaticExposure ? 1 : 0,
+                v => Options.automaticExposure = v == 1, OnOff,
+                () => GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode)).name = "settings-auto-exposure";
+            var exposureControls = new VisualElement { name = "settings-auto-exposure-controls" };
+            displayRows.Add(exposureControls);
+            Range(exposureControls, "曝光基准", 1, 100, () => Options.exposureKeyPercent,
+                v => Options.exposureKeyPercent = v, v => $"{v / 100f:0.00}").name = "settings-exposure-key";
+            Range(exposureControls, "适应速度", 1, 100, () => Options.exposureSpeedTenths,
+                v => Options.exposureSpeedTenths = v, v => $"{v / 10f:0.#}").name = "settings-exposure-speed";
+            Range(exposureControls, "最小曝光", 1, 100, () => Options.minimumExposureHundredths,
+                v => Options.minimumExposureHundredths = v, v => $"{v / 100f:0.00}").name = "settings-exposure-min";
+            Range(exposureControls, "最大曝光", 1, 40, () => Options.maximumExposure,
+                v => Options.maximumExposure = v, v => v.ToString()).name = "settings-exposure-max";
+            refreshRows.Add(() => exposureControls.style.display =
+                Options.automaticExposure && GameSettings.IsHardwareLighting(GameSettings.ActiveLightingMode)
+                    ? DisplayStyle.Flex : DisplayStyle.None);
             if (GameSettings.HardwareLightingPlatform)
                 Choice(displayRows, "HDRP 地图材质", new[] { 0, 1 },
                     () => Options.remixAutoPbr ? 1 : 0, v => Options.remixAutoPbr = v == 1,

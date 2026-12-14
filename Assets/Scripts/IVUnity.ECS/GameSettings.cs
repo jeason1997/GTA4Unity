@@ -21,6 +21,11 @@ namespace IVUnity.ECS
         public int windowWidth = 1920;
         public int renderPercent = 100;
         public bool fsr = true;
+        public bool automaticExposure = true;
+        public int exposureKeyPercent = 18;
+        public int exposureSpeedTenths = 20;
+        public int minimumExposureHundredths = 2;
+        public int maximumExposure = 20;
         public DlssSuperResolution dlssSuperResolution;
         public bool dlssFrameGeneration; // Legacy on/off saves.
         public int dlssFrameGenerationMultiplier;
@@ -72,6 +77,10 @@ namespace IVUnity.ECS
             if (!Enum.IsDefined(typeof(DlssSuperResolution), dlssSuperResolution))
                 dlssSuperResolution = DlssSuperResolution.Off;
             dlssFrameGenerationMultiplier = Mathf.Clamp(dlssFrameGenerationMultiplier, 0, 6);
+            exposureKeyPercent = Mathf.Clamp(exposureKeyPercent, 1, 100);
+            exposureSpeedTenths = Mathf.Clamp(exposureSpeedTenths, 1, 100);
+            minimumExposureHundredths = Mathf.Clamp(minimumExposureHundredths, 1, 100);
+            maximumExposure = Mathf.Clamp(maximumExposure, 1, 40);
             shadows = Mathf.Clamp(shadows, 0, 2);
             if (lightingMode < 0) lightingMode = bakedLighting ? 1 : 0;
             lightingMode = Mathf.Clamp(lightingMode, 0, GameSettings.RealtimePathTracing);

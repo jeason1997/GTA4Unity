@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using IVUnity.ECS;
 using Unity.Entities;
@@ -83,6 +84,7 @@ internal static class Gta4EcsMainLightingAudit
                 lightingMode = Array.IndexOf(arguments, "-gta4AuditLiveBakedSwitch") >= 0 ? 0 : mode,
                 renderPercent = ReadRenderPercent(arguments, checkFsr ? 70 : 100),
                 fsr = true,
+                automaticExposure = true,
                 timeMinutes = clock >= 0 ? int.Parse(arguments[clock + 1], CultureInfo.InvariantCulture) : -1,
                 dlssSuperResolution = dlssTier >= 0
                     ? Enum.Parse<DlssSuperResolution>(arguments[dlssTier + 1], true)
@@ -501,12 +503,13 @@ internal static class Gta4EcsMainLightingAudit
         if (mode == GameSettings.RealtimePathTracing)
         {
             var pathSettings = hdCamera.volumeStack.GetComponent<PathTracing>();
+            var exposureMode = hdCamera.volumeStack.GetComponent<Exposure>().mode.value;
             var passes = CustomPassVolume.GetGlobalCustomPasses(CustomPassInjectionPoint.BeforePostProcess);
             var denoiser = passes.Find(pass => pass.instance.name == "Realtime path tracing denoising").instance;
             bool history = denoiser?.GetType().GetProperty("UsedHistory", BindingFlags.Instance | BindingFlags.NonPublic)
                 ?.GetValue(denoiser) is true;
-            Debug.Log($"GTA4_REALTIME_PATH enabled={pathSettings.enable.value} samples={pathSettings.maximumSamples.value} depth={pathSettings.maximumDepth.value} history={history}");
-            if (!pathSettings.enable.value || pathSettings.maximumSamples.value != 1 || pathSettings.maximumDepth.value < 4 || !history)
+            Debug.Log($"GTA4_REALTIME_PATH enabled={pathSettings.enable.value} samples={pathSettings.maximumSamples.value} depth={pathSettings.maximumDepth.value} history={history} exposure={exposureMode}");
+            if (!pathSettings.enable.value || pathSettings.maximumSamples.value != 1 || pathSettings.maximumDepth.value < 4 || !history || exposureMode != (GameSettings.Current.automaticExposure ? ExposureMode.AutomaticHistogram : ExposureMode.Fixed))
             {
                 Finish(1);
                 return;
@@ -941,11 +944,57 @@ internal static class Gta4EcsMainLightingAudit
                 return false;
             }
             Debug.Log($"GTA4_ECSMAIN menu selected={expected} saved={saved.lightingMode} restart={restart}");
+            if (!restart && GameSettings.IsHardwareLighting(expected) &&
+                !VerifyExposureToggle(document, invoke, expected)) return false;
         }
         if (Array.IndexOf(Environment.GetCommandLineArgs(), "-gta4KeepAuditPrefs") >= 0)
         {
             invoke.Invoke(forward.clickable, new object[] { null });
             Debug.Log($"GTA4_ECSMAIN menu persisted for restart={GameSettings.Current.lightingMode}");
+        }
+        return true;
+    }
+
+    private static bool VerifyExposureToggle(UIDocument document, MethodInfo invoke, int mode)
+    {
+        var row = document.rootVisualElement.Q("settings-auto-exposure");
+        var controls = document.rootVisualElement.Q("settings-auto-exposure-controls");
+        var sliders = new[] { "key", "speed", "min", "max" }
+            .Select(name => controls?.Q($"settings-exposure-{name}")?.Q<SliderInt>()).ToArray();
+        var forward = row?.Query<Button>().ToList().Find(button => button.text == "›");
+        var volume = Camera.main?.transform.Find("Streamed map ray tracing")?.GetComponent<Volume>();
+        if (forward == null || sliders.Any(slider => slider == null) || row.style.display == DisplayStyle.None || volume == null ||
+            !volume.sharedProfile.TryGet<Exposure>(out var exposure)) return false;
+
+        for (int i = 0; i < 2; i++)
+        {
+            bool enabled = !GameSettings.Current.automaticExposure;
+            invoke.Invoke(forward.clickable, new object[] { null });
+            var saved = JsonUtility.FromJson<DisplayOptions>(PlayerPrefs.GetString(SaveKey, "{}"));
+            var expected = enabled ? ExposureMode.AutomaticHistogram : ExposureMode.Fixed;
+            if (GameSettings.Current.automaticExposure != enabled || saved.automaticExposure != enabled ||
+                exposure.mode.value != expected || (controls.style.display == DisplayStyle.Flex) != enabled) return false;
+            if (enabled)
+            {
+                var original = sliders.Select(slider => slider.value).ToArray();
+                for (int slider = 0; slider < sliders.Length; slider++)
+                    sliders[slider].value = original[slider] == sliders[slider].highValue ? original[slider] - 1 : original[slider] + 1;
+                GameSettings.Flush();
+                var adjusted = JsonUtility.FromJson<DisplayOptions>(PlayerPrefs.GetString(SaveKey, "{}"));
+                if (adjusted.exposureKeyPercent != sliders[0].value || adjusted.exposureSpeedTenths != sliders[1].value ||
+                    adjusted.minimumExposureHundredths != sliders[2].value || adjusted.maximumExposure != sliders[3].value ||
+                    !Mathf.Approximately(exposure.compensation.value, Mathf.Log(sliders[0].value / 18f, 2f)) ||
+                    !Mathf.Approximately(exposure.adaptationSpeedDarkToLight.value, sliders[1].value / 10f) ||
+                    !Mathf.Approximately(exposure.adaptationSpeedLightToDark.value, sliders[1].value / 10f) ||
+                    !Mathf.Approximately(exposure.limitMin.value, ColorUtils.ConvertExposureToEV100(sliders[3].value)) ||
+                    !Mathf.Approximately(exposure.limitMax.value, ColorUtils.ConvertExposureToEV100(sliders[2].value / 100f)))
+                    return false;
+                Debug.Log($"GTA4_EXPOSURE_CONTROLS mode={mode} adjusted and saved");
+                for (int slider = 0; slider < sliders.Length; slider++)
+                    sliders[slider].value = original[slider];
+                GameSettings.Flush();
+            }
+            Debug.Log($"GTA4_AUTO_EXPOSURE mode={mode} enabled={enabled} exposure={expected}");
         }
         return true;
     }

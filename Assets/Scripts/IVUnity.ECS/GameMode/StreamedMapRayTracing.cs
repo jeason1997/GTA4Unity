@@ -143,7 +143,6 @@ namespace IVUnity.ECS.GameMode
             var exposure = rayTracingProfile.Add<Exposure>();
             exposure.mode.Override(ExposureMode.Fixed);
             exposure.fixedExposure.Override(0);
-            exposure.compensation.Override(0);
             rayTracingProfile.Add<Tonemapping>();
             var bloom = rayTracingProfile.Add<Bloom>();
             bloom.threshold.Override(.92f);
@@ -198,10 +197,11 @@ namespace IVUnity.ECS.GameMode
             cameraData.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)FrameSettingsField.ScreenSpaceShadows] = true;
         }
 
-        public void SetMode(int mode)
+        public bool SetMode(int mode, DisplayOptions display)
         {
             rayTracingProfile.TryGet<GlobalIllumination>(out var gi);
             rayTracingProfile.TryGet<PathTracing>(out var path);
+            rayTracingProfile.TryGet<Exposure>(out var exposure);
             rayTracingProfile.TryGet<ScreenSpaceReflection>(out var reflections);
             bool requestedRealtime = mode == GameSettings.RealtimeRayTracing;
             bool requestedRealtimePath = mode == GameSettings.RealtimePathTracing;
@@ -211,6 +211,19 @@ namespace IVUnity.ECS.GameMode
                 realtimePath = requestedRealtimePath;
                 ClearMapInstances();
             }
+            var exposureMode = display.automaticExposure ? ExposureMode.AutomaticHistogram : ExposureMode.Fixed;
+            bool exposureChanged = exposure.mode.value != exposureMode;
+            exposure.mode.Override(exposureMode);
+            exposure.targetMidGray.Override(TargetMidGray.Grey18);
+            // HDRP exposes a discrete 18% gray preset. The EV offset makes
+            // the metering target continuously adjustable around that preset.
+            exposure.compensation.Override(Mathf.Log(display.exposureKeyPercent / 18f, 2f));
+            float speed = display.exposureSpeedTenths / 10f;
+            exposure.adaptationSpeedDarkToLight.Override(speed);
+            exposure.adaptationSpeedLightToDark.Override(speed);
+            // Higher linear exposure means lower EV100.
+            exposure.limitMin.Override(ColorUtils.ConvertExposureToEV100(display.maximumExposure));
+            exposure.limitMax.Override(ColorUtils.ConvertExposureToEV100(display.minimumExposureHundredths / 100f));
             gi.enable.Override(realtime);
             cameraData.renderingPathCustomFrameSettings.SetEnabled(FrameSettingsField.SSR, realtime);
             cameraData.renderingPathCustomFrameSettings.SetEnabled(FrameSettingsField.ScreenSpaceShadows, realtime);
@@ -227,6 +240,7 @@ namespace IVUnity.ECS.GameMode
                 cameraData.renderingPathCustomFrameSettings.SetEnabled(field, realtimePath);
                 cameraData.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)field] = realtimePath;
             }
+            return exposureChanged;
         }
 
         public void UpdateEnvironment(Cubemap sky, Cubemap displayedSky, MapEnvironment environment)

@@ -20,6 +20,8 @@ Texture2D<float> _Depth;
 Texture2D<float2> _Motion;
 Texture2D<float4> _HistoryColor;
 Texture2D<float4> _HistorySurface;
+Texture2D<float2> _ExposureTexture;
+Texture2D<float2> _PrevExposureTexture;
 RWTexture2D<float4> _FilteredColor;
 RWTexture2D<float4> _CurrentSurface;
 Texture2D<float4> _TemporalColor;
@@ -137,7 +139,12 @@ void Filter(int2 pixel)
         historyLength = min(history.w + 1.0, limit);
         float3 sampleColor = lerp(filtered, center.rgb, saturate((historyLength - 4.0) / 12.0));
         // A light absent from this stochastic sample must not clamp valid history to black.
-        filtered = lerp(history.rgb, sampleColor, rcp(historyLength));
+        // HDRP feeds the filter pre-exposed color. Match the history to the
+        // exposure used for this frame before mixing samples.
+        float exposure = _ExposureTexture.Load(int3(0, 0, 0)).x;
+        float previousExposure = _PrevExposureTexture.Load(int3(0, 0, 0)).x;
+        float exposureRatio = exposure > 0.0 && previousExposure > 0.0 ? exposure / previousExposure : 1.0;
+        filtered = lerp(history.rgb * exposureRatio, sampleColor, rcp(historyLength));
     }
     _FilteredColor[pixel] = float4(filtered, center.a);
     _CurrentSurface[pixel] = float4(PackNormalOctQuadEncode(normal), eyeDepth, historyLength);

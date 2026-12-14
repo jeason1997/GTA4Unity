@@ -198,7 +198,8 @@ namespace IVUnity.ECS.GameMode
                 sunData.useRayTracedShadows = realtimeRayTracing || previousRayTracedShadows;
                 sunData.sunLightConeAngle = realtimeRayTracing ? 0.53f : previousSunConeAngle;
             }
-            geometry.SetMode(mode);
+            if (geometry.SetMode(mode, display))
+                realtimePathDenoising?.Invalidate();
             if (mode == GameSettings.RealtimePathTracing)
                 realtimePathDenoising ??= new RealtimePathDenoising(camera);
             else if (realtimePathDenoising != null)

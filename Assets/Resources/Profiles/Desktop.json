@@ -1,6 +1,7 @@
 {
   "display": {
-    "windowWidth": 1920, "renderPercent": 100, "fsr": true,
+    "windowWidth": 1920, "renderPercent": 100, "fsr": true, "automaticExposure": true,
+    "exposureKeyPercent": 18, "exposureSpeedTenths": 20, "minimumExposureHundredths": 2, "maximumExposure": 20,
     "shadows": 2, "lightingMode": 0, "antiAliasing": 5, "lodPercent": 100, "anisotropic": true,
     "frameRate": -1, "fieldOfView": 60, "cameraCollision": true, "collisionRadius": 200
   },
