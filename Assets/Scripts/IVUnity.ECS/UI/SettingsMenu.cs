@@ -165,10 +165,14 @@ namespace IVUnity.ECS.UI
             Choice(displayRows, "FPS 显示", new[] { 0, 1 }, () => Options.showFps ? 1 : 0,
                 v => Options.showFps = v == 1, OnOff).name = "settings-show-fps";
             var shadows = new[]{"关闭","标准","高"};
+#if GTA4_WINDOWS_HDRP_ONLY
+            int[] lightingModes = { GameSettings.RealtimeRayTracing, GameSettings.PathTracing, GameSettings.RealtimePathTracing };
+#else
             int[] lightingModes = { 0, 1, 2, GameSettings.HdrpBakedLighting };
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             if (IVUnity.ECS.GameMode.PcLighting.Available)
                 lightingModes = new[] { 0, GameSettings.RealtimeRayTracing, GameSettings.PathTracing, GameSettings.RealtimePathTracing, 1, 2, GameSettings.HdrpBakedLighting };
+#endif
 #endif
             Choice(displayRows, "光照模式", lightingModes, () => Options.lightingMode, v => Options.lightingMode = v,
                 v => (v switch

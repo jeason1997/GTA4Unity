@@ -82,6 +82,9 @@ namespace IVUnity.ECS
             minimumExposureHundredths = Mathf.Clamp(minimumExposureHundredths, 1, 100);
             maximumExposure = Mathf.Clamp(maximumExposure, 1, 40);
             shadows = Mathf.Clamp(shadows, 0, 2);
+#if GTA4_WINDOWS_HDRP_ONLY
+            if (!GameSettings.IsDxrMode(lightingMode)) lightingMode = GameSettings.RealtimeRayTracing;
+#endif
             if (lightingMode < 0) lightingMode = bakedLighting ? 1 : 0;
             lightingMode = Mathf.Clamp(lightingMode, 0, GameSettings.RealtimePathTracing);
             if (!GameSettings.HardwareLightingPlatform && GameSettings.IsDxrMode(lightingMode))

@@ -350,6 +350,11 @@ namespace IVUnity.ECS.GameMode
                     material.SetVector("_BakedSunDirection", new Vector4(direction.x, direction.y, direction.z, 1));
                 }
                 material.SetFloat("_BakeSkyRadiance", radiance ? 1 : 0);
+#if GTA4_WINDOWS_HDRP_ONLY
+                var hdrpSky = CaptureWeatherSky(material, radiance);
+                UnityEngine.Object.Destroy(cube);
+                return hdrpSky;
+#else
                 RenderSettings.skybox = material;
                 capture.enabled = false;
                 capture.cullingMask = 0;
@@ -357,6 +362,7 @@ namespace IVUnity.ECS.GameMode
                 if (!capture.RenderToCubemap(cube))
                     throw new InvalidOperationException("HDRP could not capture the map sky.");
                 return cube;
+#endif
             }
             catch
             {
